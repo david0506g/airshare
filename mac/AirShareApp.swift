@@ -307,7 +307,7 @@ final class ServiceManager {
 
 // MARK: - AppDelegate
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate, WKScriptMessageHandler {
     private let manager = ServiceManager()
     private var window: NSWindow!
     private var webView: WKWebView!
@@ -320,10 +320,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var incomingTimer: Timer?
     private var incomingPollInFlight = false
     private var alertedIncoming = Set<String>()
-    private var pendingIncoming: [[String: Any]] = []
-    private var pendingMenuRoot: NSMenuItem?
-    private var pendingMenu: NSMenu?
-    private var statusMenuOpen = false
+    private var onlinePeers: [[String: Any]] = []
+    private var pendingPeerSelection: String?
+    private var pendingOpenSettings = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let notificationCenter = UNUserNotificationCenter.current()
@@ -332,6 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         buildMainMenu()
         buildStatusItem()
         buildWindow()
+        startIncomingWatch()
         loadLoadingPage(message: "正在准备 AirShare 后台服务…")
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -371,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
           function applyNativeShell() {
             try {
               if (document.documentElement) {
-                document.documentElement.classList.add('native-shell');
+                document.documentElement.classList.add('native-shell', 'mac-shell');
               }
             } catch (_) {}
           }
@@ -384,8 +384,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
+        controller.add(self, name: "nativeShell")
         configuration.userContentController = controller
-        let initialFrame = NSRect(x: 0, y: 0, width: 760, height: 580)
+        let initialFrame = NSRect(x: 0, y: 0, width: 640, height: 540)
         window = NSWindow(
             contentRect: initialFrame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -393,10 +394,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             defer: false
         )
         window.title = appName
-        window.minSize = NSSize(width: 700, height: 520)
+        window.minSize = NSSize(width: 600, height: 480)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.setFrameAutosaveName("AirShareMainWindowCompactV1")
+        window.setFrameAutosaveName("AirShareMainWindowSendOnlyV1")
         window.center()
 
         webView = WKWebView(frame: window.contentView?.bounds ?? initialFrame, configuration: configuration)
@@ -486,28 +487,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             guard let self else { return }
             var fresh: [[String: Any]] = []
             var pendingIDs = Set<String>()
-            var pendingItems: [[String: Any]] = []
+            var peers: [[String: Any]] = []
             var gotState = false
             if (response as? HTTPURLResponse)?.statusCode == 200, let data,
-               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let incoming = object["incoming"] as? [[String: Any]] {
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 gotState = true
-                for item in incoming {
-                    guard (item["status"] as? String) == "pending",
-                          let id = item["id"] as? String, !id.isEmpty else { continue }
-                    pendingIDs.insert(id)
-                    pendingItems.append(item)
-                    if !self.alertedIncoming.contains(id) {
-                        fresh.append(item)
+                if let list = object["peers"] as? [[String: Any]] {
+                    peers = list.filter { ($0["online"] as? Bool) == true }
+                }
+                if let incoming = object["incoming"] as? [[String: Any]] {
+                    for item in incoming {
+                        guard (item["status"] as? String) == "pending",
+                              let id = item["id"] as? String, !id.isEmpty else { continue }
+                        pendingIDs.insert(id)
+                        if !self.alertedIncoming.contains(id) {
+                            fresh.append(item)
+                        }
                     }
                 }
             }
             DispatchQueue.main.async {
                 self.incomingPollInFlight = false
-                if gotState {
-                    self.pendingIncoming = pendingItems
-                    if !self.statusMenuOpen { self.rebuildPendingMenu() }
-                }
+                if gotState { self.onlinePeers = peers }
                 guard !fresh.isEmpty else { return }
                 self.alertedIncoming.formUnion(pendingIDs)
                 self.presentIncoming(fresh[0])
@@ -644,7 +645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     private func applyNativeShell() {
         webView.evaluateJavaScript(
-            "document.documentElement.classList.add('native-shell');",
+            "document.documentElement.classList.add('native-shell', 'mac-shell');",
             completionHandler: nil
         )
     }
@@ -661,6 +662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.title = appName
         updateServiceLabels(running: true)
         startIncomingWatch()
+        applyPendingUIRequests()
     }
 
     private func restartWebViewAfterServiceRestart() {
@@ -714,9 +716,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             }
             button.toolTip = "AirShare · 后台服务运行中"
         }
-
         let menu = NSMenu()
         menu.delegate = self
+        statusItem.menu = menu
+        rebuildStatusMenu()
+    }
+
+    private func rebuildStatusMenu() {
+        guard let menu = statusItem.menu else { return }
+        menu.removeAllItems()
 
         let openItem = NSMenuItem(title: "打开 AirShare", action: #selector(showMainWindow(_:)), keyEquivalent: "")
         openItem.target = self
@@ -727,21 +735,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         menu.addItem(serviceStatusLabel)
         menu.addItem(.separator())
 
-        let pendingRoot = NSMenuItem(title: "接收请求", action: nil, keyEquivalent: "")
-        let pendingSubmenu = NSMenu(title: "接收请求")
-        pendingRoot.submenu = pendingSubmenu
-        pendingMenuRoot = pendingRoot
-        pendingMenu = pendingSubmenu
-        menu.addItem(pendingRoot)
+        let devicesHeader = NSMenuItem(title: "附近设备", action: nil, keyEquivalent: "")
+        devicesHeader.isEnabled = false
+        menu.addItem(devicesHeader)
+        if onlinePeers.isEmpty {
+            let empty = NSMenuItem(title: "未发现附近的 AirShare 设备", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for peer in onlinePeers {
+                guard let id = peer["id"] as? String, !id.isEmpty else { continue }
+                let name = (peer["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = (name?.isEmpty == false) ? name! : "附近的设备"
+                let item = NSMenuItem(
+                    title: "发送给 \(title)",
+                    action: #selector(choosePeerFromMenu(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = id
+                if let platform = peer["platform"] as? String, !platform.isEmpty {
+                    item.toolTip = platform
+                }
+                menu.addItem(item)
+            }
+        }
         menu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(
+            title: "设置…",
+            action: #selector(openSettings(_:)),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        menu.addItem(settingsItem)
 
         let downloadsItem = NSMenuItem(title: "打开接收文件夹", action: #selector(openDownloads(_:)), keyEquivalent: "")
         downloadsItem.target = self
         menu.addItem(downloadsItem)
-
-        let changeDownloadsItem = NSMenuItem(title: "更改接收文件夹…", action: #selector(changeDownloadsFolder(_:)), keyEquivalent: "")
-        changeDownloadsItem.target = self
-        menu.addItem(changeDownloadsItem)
 
         let logsItem = NSMenuItem(title: "查看后台日志", action: #selector(openLogs(_:)), keyEquivalent: "")
         logsItem.target = self
@@ -761,22 +792,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         quitItem.target = NSApp
         menu.addItem(quitItem)
 
-        statusItem.menu = menu
         statusLabel = serviceStatusLabel
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        statusMenuOpen = true
-        if let item = menu.items.first(where: { $0.action == #selector(showMainWindow(_:)) }) {
-            item.isEnabled = true
-        }
-        rebuildPendingMenu()
-        let loaded = manager.isServiceLoaded
-        updateServiceLabels(running: loaded)
-    }
-
-    func menuDidClose(_ menu: NSMenu) {
-        statusMenuOpen = false
+        rebuildStatusMenu()
+        updateServiceLabels(running: manager.isServiceLoaded)
     }
 
     // MARK: Main menu
@@ -792,6 +813,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let about = NSMenuItem(title: "关于 AirShare", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         about.target = NSApp
         appMenu.addItem(about)
+        let appSettings = NSMenuItem(title: "设置…", action: #selector(openSettings(_:)), keyEquivalent: ",")
+        appSettings.target = self
+        appMenu.addItem(appSettings)
         appMenu.addItem(.separator())
 
         let hide = NSMenuItem(title: "隐藏 AirShare", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -821,9 +845,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let downloads = NSMenuItem(title: "打开接收文件夹", action: #selector(openDownloads(_:)), keyEquivalent: "")
         downloads.target = self
         airShareMenu.addItem(downloads)
-        let changeDownloads = NSMenuItem(title: "更改接收文件夹…", action: #selector(changeDownloadsFolder(_:)), keyEquivalent: "")
-        changeDownloads.target = self
-        airShareMenu.addItem(changeDownloads)
         let logs = NSMenuItem(title: "查看后台日志", action: #selector(openLogs(_:)), keyEquivalent: "")
         logs.target = self
         airShareMenu.addItem(logs)
@@ -873,100 +894,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
 
-    private func rebuildPendingMenu() {
-        guard let pendingMenu, let pendingMenuRoot else { return }
-        pendingMenu.removeAllItems()
-        pendingMenuRoot.title = pendingIncoming.isEmpty
-            ? "接收请求"
-            : "接收请求（\(pendingIncoming.count)）"
-        if pendingIncoming.isEmpty {
-            let empty = NSMenuItem(title: "没有待确认请求", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            pendingMenu.addItem(empty)
-            return
+
+    // MARK: Native shell actions
+
+    @objc private func choosePeerFromMenu(_ sender: NSMenuItem) {
+        guard let peerId = sender.representedObject as? String, !peerId.isEmpty else { return }
+        showMainWindow(nil)
+        pendingPeerSelection = peerId
+        applyPendingUIRequests()
+    }
+
+    @objc private func openSettings(_ sender: Any?) {
+        showMainWindow(nil)
+        pendingOpenSettings = true
+        applyPendingUIRequests()
+    }
+
+    private func applyPendingUIRequests() {
+        guard loadedURLString != nil else { return }
+        if let peerId = pendingPeerSelection {
+            pendingPeerSelection = nil
+            let escaped = peerId
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "'", with: "\\'")
+            webView.evaluateJavaScript(
+                "window.__airshareSelectPeer && window.__airshareSelectPeer('\(escaped)');",
+                completionHandler: nil
+            )
         }
-
-        for (index, transfer) in pendingIncoming.enumerated() {
-            guard let id = transfer["id"] as? String else { continue }
-            let peer = (transfer["peer_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let peerName = (peer?.isEmpty == false) ? peer! : "附近的设备"
-            let count = transfer["file_count"] as? Int
-                ?? (transfer["files"] as? [[String: Any]])?.count
-                ?? 0
-            if index > 0 { pendingMenu.addItem(.separator()) }
-
-            let accept = NSMenuItem(
-                title: "接收：\(peerName) · \(count) 个文件",
-                action: #selector(acceptIncomingFromMenu(_:)),
-                keyEquivalent: ""
+        if pendingOpenSettings {
+            pendingOpenSettings = false
+            webView.evaluateJavaScript(
+                "document.getElementById('settings-btn')?.click();",
+                completionHandler: nil
             )
-            accept.target = self
-            accept.representedObject = id
-            pendingMenu.addItem(accept)
-
-            let decline = NSMenuItem(
-                title: "拒绝：\(peerName)",
-                action: #selector(declineIncomingFromMenu(_:)),
-                keyEquivalent: ""
-            )
-            decline.target = self
-            decline.representedObject = id
-            pendingMenu.addItem(decline)
         }
     }
 
-    @objc private func acceptIncomingFromMenu(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        respondToIncoming(id: id, accept: true)
-    }
-
-    @objc private func declineIncomingFromMenu(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        respondToIncoming(id: id, accept: false)
-    }
-
-    private func respondToIncoming(id: String, accept: Bool) {
-        let action = accept ? "accept" : "decline"
-        guard let url = URL(
-            string: "api/incoming/\(id)/\(action)",
-            relativeTo: manager.currentBaseURL()
-        ) else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 8
-        request.setValue("1", forHTTPHeaderField: "X-AirShare-Request")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if (200...299).contains(status) {
-                    self.pendingIncoming.removeAll { ($0["id"] as? String) == id }
-                    self.rebuildPendingMenu()
-                    self.showMainWindow(nil)
-                    self.webView.evaluateJavaScript(
-                        "window.__airshareRefresh && window.__airshareRefresh();",
-                        completionHandler: nil
-                    )
-                    if accept {
-                        NSApp.requestUserAttention(.informationalRequest)
-                    }
-                    return
-                }
-                var detail = error?.localizedDescription ?? "服务返回 \(status)"
-                if let data,
-                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let message = object["error"] as? String, !message.isEmpty {
-                    detail = message
-                }
-                self.showAlert(
-                    title: accept ? "无法接收这组文件" : "无法拒绝这个请求",
-                    message: detail,
-                    buttons: ["好", "重新载入"],
-                    actions: [nil, { [weak self] in self?.reloadPage(nil) }]
-                )
-            }
-        }.resume()
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "nativeShell",
+              let body = message.body as? [String: Any],
+              let action = body["action"] as? String else { return }
+        if action == "chooseDownloadsFolder" {
+            changeDownloadsFolder(nil)
+        }
     }
 
     @objc private func changeDownloadsFolder(_ sender: Any?) {
@@ -1017,6 +988,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
 
         showMainWindow(nil)
+        loadedURLString = nil
         loadLoadingPage(message: "正在应用新的接收文件夹…")
         updateServiceLabels(running: false)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1068,6 +1040,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     @objc private func restartService(_ sender: Any?) {
+        loadedURLString = nil
         loadLoadingPage(message: "正在重新启动后台服务…")
         updateServiceLabels(running: false)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1126,6 +1099,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         applyNativeShell()
+        guard loadedURLString != nil else { return }
+        applyPendingUIRequests()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

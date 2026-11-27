@@ -536,7 +536,7 @@
       $("#target-name").textContent = peer.name;
     } else {
       pill.classList.remove("has-target");
-      pill.innerHTML = `<span class="target-empty">先选择一台设备</span>`;
+      pill.innerHTML = `<span class="target-empty">${isMacShell() ? "从菜单栏选择附近设备" : "先选择一台设备"}</span>`;
       banner.hidden = true;
     }
   }
@@ -579,7 +579,7 @@
     let hint = "对方确认后开始传输";
     let warn = false;
     if (!peer) {
-      hint = "先选择附近的设备，再放入文件";
+      hint = isMacShell() ? "从菜单栏选择附近设备，再放入文件" : "先选择附近的设备，再放入文件";
       warn = count > 0;
     } else if (!count) {
       hint = `已选择「${peer.name}」，放入文件即可发送`;
@@ -969,6 +969,14 @@
     toast(copied ? "加入链接已复制" : "请手动选中链接复制", copied ? "success" : "warn");
   }
 
+  function hasNativeShellBridge() {
+    return Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeShell);
+  }
+
+  function isMacShell() {
+    return document.documentElement.classList.contains("mac-shell");
+  }
+
   function openSettings() {
     if (!S.data) return;
     const device = S.data.device || {};
@@ -985,6 +993,10 @@
       const openFolder = $("#settings-open-folder");
       if (openFolder) {
         openFolder.hidden = Boolean(device.managed_service);
+      }
+      const changeDownloads = $("#change-downloads");
+      if (changeDownloads) {
+        changeDownloads.hidden = Boolean(device.managed_service) || !hasNativeShellBridge();
       }
     } else {
       $("#remote-host-name").textContent = device.name || "这台电脑";
@@ -1369,6 +1381,10 @@
     });
     $("#settings-invite").addEventListener("click", openInvite);
     $("#settings-open-folder").addEventListener("click", openDownloadFolder);
+    $("#change-downloads")?.addEventListener("click", () => {
+      if (!hasNativeShellBridge()) return;
+      window.webkit.messageHandlers.nativeShell.postMessage({ action: "chooseDownloadsFolder" });
+    });
     $("#logout-remote").addEventListener("click", logoutRemote);
 
     $("#pick-files").addEventListener("click", (event) => {
@@ -1573,9 +1589,21 @@
     }
   }
 
-  // Native shells use this to pull state immediately after bringing a hidden
-  // window forward (for example when an incoming offer needs confirmation).
+  // Native shells use these to drive the desktop shell without a browser URL.
   window.__airshareRefresh = refreshState;
+  window.__airshareSelectPeer = function (peerId) {
+    const peer = (S.data && S.data.peers || []).find((item) => item.id === peerId && item.online);
+    if (!peer) {
+      toast("这台设备已经离线", "warn");
+      return;
+    }
+    selectPeer(peerId);
+    const dropzone = $("#dropzone");
+    if (dropzone) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      window.setTimeout(() => dropzone.focus({ preventScroll: true }), 180);
+    }
+  };
 
   // ------------------------------------------------------------------ go
   init();
