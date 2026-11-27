@@ -34,8 +34,19 @@
 ### 主界面
 
 - 原生 `NSWindow` + `WKWebView`；支持关闭、最小化、缩放、窗口状态恢复。
-- 菜单栏常驻纸飞机状态项，提供打开主窗口、打开接收目录、查看日志、重新启动/卸载服务、退出 App。
+- 传输是轻量工具，不是全屏工作台：默认窗口 **760 × 580**（内容区），最小 700 × 520；新用户首次打开不得再恢复旧的大窗口尺寸（使用新的 autosave key）。
+- native-shell 在小窗口下使用左右两栏：左侧附近设备，右侧发送区；更长的历史/活动可滚动。
+- 菜单栏常驻纸飞机状态项，提供打开主窗口、**接收请求（直接接收/拒绝）**、打开/更改接收文件夹、查看日志、重新启动/卸载服务、退出 App。
 - 不提供“在浏览器中打开”入口；浏览器只用于手机访问，不作为 Mac 桌面 UI 的回退。
+
+### 接收文件夹配置
+
+- 默认 `~/Downloads/AirShare`；必须能在不打开 Web 设置页的情况下修改。
+- 菜单「更改接收文件夹…」使用原生 `NSOpenPanel` 选择目录；校验目录存在且可写。
+- 选择后写入 `UserDefaults` key `AirShare.DownloadsDirectory`；重新生成 launchd plist 的 `--downloads` 参数并重启服务。
+- 已有文件不得自动移动；提示用户“旧文件留在旧位置”。
+- 重命名/重启 App 后配置必须保留。
+- 服务进程命令行和 Web UI 的 `download_dir_name` 必须反映新目录。
 
 ### 接收与提醒
 
@@ -63,7 +74,7 @@
 | --- | --- |
 | 配置/历史/设备身份 | `~/Library/Application Support/AirShare/` |
 | 后端副本 | `~/Library/Application Support/AirShare/backend/` |
-| 接收文件 | `~/Downloads/AirShare/` |
+| 接收文件 | 默认 `~/Downloads/AirShare/`；可通过菜单更改 |
 | 日志 | `~/Library/Logs/AirShare/` |
 
 - 接收文件夹不覆盖已有文件；新建独立文件夹。
@@ -91,6 +102,9 @@
 
 - [ ] 干净 Mac 上拖入 Applications，首次打开成功，无需 Python。
 - [ ] `launchctl print gui/$(id -u)/com.airshare.backend` 显示 running。
+- [ ] 默认窗口为 760×580 左右，旧的大窗口尺寸不会首次恢复。
+- [ ] 菜单栏「接收请求」可以直接接收/拒绝；操作后菜单数量和 Web UI 同步。
+- [ ] 从菜单选择新的接收文件夹后，plist/服务/Web UI 都更新；旧文件不移动；重启 App 后仍保留。
 - [ ] 关闭窗口后从另一台设备发送，窗口自动回到前台并显示接收确认。
 - [ ] 完全退出 App 后从另一台设备发送，App 被重新拉起并显示确认。
 - [ ] 拒绝 macOS 通知权限后，窗口仍能回前台。

@@ -63,7 +63,6 @@ final class ServiceManager {
     let supportDir: URL
     let backendDir: URL
     let logsDir: URL
-    let downloadsDir: URL
     let launchAgentPath: URL
     let runtimePath: URL
     let backendTokenPath: URL
@@ -78,12 +77,21 @@ final class ServiceManager {
         supportDir = home.appendingPathComponent("Library/Application Support/AirShare", isDirectory: true)
         backendDir = supportDir.appendingPathComponent("backend", isDirectory: true)
         logsDir = home.appendingPathComponent("Library/Logs/AirShare", isDirectory: true)
-        downloadsDir = home.appendingPathComponent("Downloads/AirShare", isDirectory: true)
         launchAgentPath = home
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
             .appendingPathComponent("\(backendLabel).plist", isDirectory: false)
         runtimePath = supportDir.appendingPathComponent("runtime.json", isDirectory: false)
         backendTokenPath = supportDir.appendingPathComponent("backend-build.txt", isDirectory: false)
+    }
+
+    static let downloadsDefaultsKey = "AirShare.DownloadsDirectory"
+
+    var downloadsDir: URL {
+        if let saved = UserDefaults.standard.string(forKey: Self.downloadsDefaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !saved.isEmpty {
+            return URL(fileURLWithPath: saved, isDirectory: true).standardizedFileURL
+        }
+        return home.appendingPathComponent("Downloads/AirShare", isDirectory: true)
     }
 
     var installedBackend: URL { backendDir.appendingPathComponent("AirShareBackend", isDirectory: false) }
@@ -312,6 +320,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var incomingTimer: Timer?
     private var incomingPollInFlight = false
     private var alertedIncoming = Set<String>()
+    private var pendingIncoming: [[String: Any]] = []
+    private var pendingMenuRoot: NSMenuItem?
+    private var pendingMenu: NSMenu?
+    private var statusMenuOpen = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let notificationCenter = UNUserNotificationCenter.current()
@@ -373,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             forMainFrameOnly: true
         ))
         configuration.userContentController = controller
-        let initialFrame = NSRect(x: 0, y: 0, width: 1180, height: 820)
+        let initialFrame = NSRect(x: 0, y: 0, width: 760, height: 580)
         window = NSWindow(
             contentRect: initialFrame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -381,10 +393,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             defer: false
         )
         window.title = appName
-        window.minSize = NSSize(width: 920, height: 640)
+        window.minSize = NSSize(width: 700, height: 520)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.setFrameAutosaveName("AirShareMainWindow")
+        window.setFrameAutosaveName("AirShareMainWindowCompactV1")
         window.center()
 
         webView = WKWebView(frame: window.contentView?.bounds ?? initialFrame, configuration: configuration)
@@ -474,13 +486,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             guard let self else { return }
             var fresh: [[String: Any]] = []
             var pendingIDs = Set<String>()
+            var pendingItems: [[String: Any]] = []
+            var gotState = false
             if (response as? HTTPURLResponse)?.statusCode == 200, let data,
                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let incoming = object["incoming"] as? [[String: Any]] {
+                gotState = true
                 for item in incoming {
                     guard (item["status"] as? String) == "pending",
                           let id = item["id"] as? String, !id.isEmpty else { continue }
                     pendingIDs.insert(id)
+                    pendingItems.append(item)
                     if !self.alertedIncoming.contains(id) {
                         fresh.append(item)
                     }
@@ -488,6 +504,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             }
             DispatchQueue.main.async {
                 self.incomingPollInFlight = false
+                if gotState {
+                    self.pendingIncoming = pendingItems
+                    if !self.statusMenuOpen { self.rebuildPendingMenu() }
+                }
                 guard !fresh.isEmpty else { return }
                 self.alertedIncoming.formUnion(pendingIDs)
                 self.presentIncoming(fresh[0])
@@ -707,9 +727,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         menu.addItem(serviceStatusLabel)
         menu.addItem(.separator())
 
+        let pendingRoot = NSMenuItem(title: "接收请求", action: nil, keyEquivalent: "")
+        let pendingSubmenu = NSMenu(title: "接收请求")
+        pendingRoot.submenu = pendingSubmenu
+        pendingMenuRoot = pendingRoot
+        pendingMenu = pendingSubmenu
+        menu.addItem(pendingRoot)
+        menu.addItem(.separator())
+
         let downloadsItem = NSMenuItem(title: "打开接收文件夹", action: #selector(openDownloads(_:)), keyEquivalent: "")
         downloadsItem.target = self
         menu.addItem(downloadsItem)
+
+        let changeDownloadsItem = NSMenuItem(title: "更改接收文件夹…", action: #selector(changeDownloadsFolder(_:)), keyEquivalent: "")
+        changeDownloadsItem.target = self
+        menu.addItem(changeDownloadsItem)
 
         let logsItem = NSMenuItem(title: "查看后台日志", action: #selector(openLogs(_:)), keyEquivalent: "")
         logsItem.target = self
@@ -734,11 +766,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        statusMenuOpen = true
         if let item = menu.items.first(where: { $0.action == #selector(showMainWindow(_:)) }) {
             item.isEnabled = true
         }
+        rebuildPendingMenu()
         let loaded = manager.isServiceLoaded
         updateServiceLabels(running: loaded)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        statusMenuOpen = false
     }
 
     // MARK: Main menu
@@ -783,6 +821,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let downloads = NSMenuItem(title: "打开接收文件夹", action: #selector(openDownloads(_:)), keyEquivalent: "")
         downloads.target = self
         airShareMenu.addItem(downloads)
+        let changeDownloads = NSMenuItem(title: "更改接收文件夹…", action: #selector(changeDownloadsFolder(_:)), keyEquivalent: "")
+        changeDownloads.target = self
+        airShareMenu.addItem(changeDownloads)
         let logs = NSMenuItem(title: "查看后台日志", action: #selector(openLogs(_:)), keyEquivalent: "")
         logs.target = self
         airShareMenu.addItem(logs)
@@ -829,6 +870,178 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = mainMenu
+    }
+
+
+    private func rebuildPendingMenu() {
+        guard let pendingMenu, let pendingMenuRoot else { return }
+        pendingMenu.removeAllItems()
+        pendingMenuRoot.title = pendingIncoming.isEmpty
+            ? "接收请求"
+            : "接收请求（\(pendingIncoming.count)）"
+        if pendingIncoming.isEmpty {
+            let empty = NSMenuItem(title: "没有待确认请求", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            pendingMenu.addItem(empty)
+            return
+        }
+
+        for (index, transfer) in pendingIncoming.enumerated() {
+            guard let id = transfer["id"] as? String else { continue }
+            let peer = (transfer["peer_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let peerName = (peer?.isEmpty == false) ? peer! : "附近的设备"
+            let count = transfer["file_count"] as? Int
+                ?? (transfer["files"] as? [[String: Any]])?.count
+                ?? 0
+            if index > 0 { pendingMenu.addItem(.separator()) }
+
+            let accept = NSMenuItem(
+                title: "接收：\(peerName) · \(count) 个文件",
+                action: #selector(acceptIncomingFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            accept.target = self
+            accept.representedObject = id
+            pendingMenu.addItem(accept)
+
+            let decline = NSMenuItem(
+                title: "拒绝：\(peerName)",
+                action: #selector(declineIncomingFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            decline.target = self
+            decline.representedObject = id
+            pendingMenu.addItem(decline)
+        }
+    }
+
+    @objc private func acceptIncomingFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        respondToIncoming(id: id, accept: true)
+    }
+
+    @objc private func declineIncomingFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        respondToIncoming(id: id, accept: false)
+    }
+
+    private func respondToIncoming(id: String, accept: Bool) {
+        let action = accept ? "accept" : "decline"
+        guard let url = URL(
+            string: "api/incoming/\(id)/\(action)",
+            relativeTo: manager.currentBaseURL()
+        ) else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 8
+        request.setValue("1", forHTTPHeaderField: "X-AirShare-Request")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if (200...299).contains(status) {
+                    self.pendingIncoming.removeAll { ($0["id"] as? String) == id }
+                    self.rebuildPendingMenu()
+                    self.showMainWindow(nil)
+                    self.webView.evaluateJavaScript(
+                        "window.__airshareRefresh && window.__airshareRefresh();",
+                        completionHandler: nil
+                    )
+                    if accept {
+                        NSApp.requestUserAttention(.informationalRequest)
+                    }
+                    return
+                }
+                var detail = error?.localizedDescription ?? "服务返回 \(status)"
+                if let data,
+                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let message = object["error"] as? String, !message.isEmpty {
+                    detail = message
+                }
+                self.showAlert(
+                    title: accept ? "无法接收这组文件" : "无法拒绝这个请求",
+                    message: detail,
+                    buttons: ["好", "重新载入"],
+                    actions: [nil, { [weak self] in self?.reloadPage(nil) }]
+                )
+            }
+        }.resume()
+    }
+
+    @objc private func changeDownloadsFolder(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = manager.downloadsDir
+        panel.prompt = "选择"
+        panel.message = "选择 AirShare 接收文件的保存文件夹"
+        guard panel.runModal() == .OK, let picked = panel.url else { return }
+
+        let target = picked.standardizedFileURL
+        if target.path == manager.downloadsDir.standardizedFileURL.path {
+            showAlert(
+                title: "接收文件夹没有改变",
+                message: target.path,
+                buttons: ["好"],
+                actions: [nil]
+            )
+            return
+        }
+
+        do {
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue else {
+                throw NSError(domain: "AirShare", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "所选位置不是文件夹。"
+                ])
+            }
+            guard FileManager.default.isWritableFile(atPath: target.path) else {
+                throw NSError(domain: "AirShare", code: 2, userInfo: [
+                    NSLocalizedDescriptionKey: "这个文件夹当前不可写，请选择其他位置。"
+                ])
+            }
+            UserDefaults.standard.set(target.path, forKey: ServiceManager.downloadsDefaultsKey)
+        } catch {
+            showAlert(
+                title: "无法使用这个文件夹",
+                message: error.localizedDescription,
+                buttons: ["好"],
+                actions: [nil]
+            )
+            return
+        }
+
+        showMainWindow(nil)
+        loadLoadingPage(message: "正在应用新的接收文件夹…")
+        updateServiceLabels(running: false)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let result: Result<URL, Error> = Result { try self.manager.installAndStart() }
+            DispatchQueue.main.async {
+                switch result {
+                case .success:
+                    self.startPollingForBackend()
+                    self.showAlert(
+                        title: "接收文件夹已更新",
+                        message: """
+                        新收到的文件将保存到：
+                        \(target.path)
+
+                        已经收到的文件不会被移动。后台服务已经重启以应用这个设置。
+                        """,
+                        buttons: ["好", "打开文件夹"],
+                        actions: [nil, { self.openDownloads(nil) }]
+                    )
+                case .failure(let error):
+                    self.showInstallFailure(error)
+                }
+            }
+        }
     }
 
     // MARK: Menu actions

@@ -14,7 +14,7 @@ AirShare 现在是“一次安装，后台常驻”的程序。应用本身负�
 | 用户级 launchd 服务 | `~/Library/LaunchAgents/com.airshare.backend.plist` |
 | 后台程序副本（从 App 自动同步） | `~/Library/Application Support/AirShare/backend/AirShareBackend` |
 | 配置/历史/设备身份 | `~/Library/Application Support/AirShare/` |
-| 接收的文件 | `~/Downloads/AirShare/` |
+| 接收的文件 | 默认 `~/Downloads/AirShare/`；可在菜单栏/「服务」菜单更改 |
 | 后台日志 | `~/Library/Logs/AirShare/` |
 
 `AirShare.app` 首次打开时会把自带的后台程序同步到 Application Support，然后注册并启动 `com.airshare.backend`。
@@ -24,6 +24,8 @@ AirShare 现在是“一次安装，后台常驻”的程序。应用本身负�
 - `ThrottleInterval = 5`：避免崩溃循环刷屏。
 - 服务以**当前用户**身份运行，因此能访问你的下载目录，不需要 root，也没有管理员密码弹窗。
 - 服务收到新的接收请求时会用 `open -b com.airshare.app` 激活 AirShare；App 自带的轮询会显示接收确认、发 macOS 通知并播放提示音。因此即使主窗口关闭或 App 已退出，请求仍会被带回前台（App 必须在 Applications 中）。
+- App 主窗口默认 760×580；菜单栏「接收请求」可直接接收/拒绝，不需要先打开主窗口。
+- 「更改接收文件夹…」会更新 `AirShare.DownloadsDirectory`、launchd plist 的 `--downloads` 并重启服务；已有文件不移动。
 - 首次使用需要在“系统设置 → 通知 → AirShare”允许通知；即使拒绝通知，窗口仍会被带回前台。
 
 这是用户级 launchd 服务，不是开机前运行的 root LaunchDaemon。这样设计是为了让文件进入当前用户的文件夹；它也意味着需要用户登录后才会启动。

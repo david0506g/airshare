@@ -1263,3 +1263,49 @@ html.native-shell .topbar { padding-top: 16px; padding-bottom: 8px; }
 html.native-shell .workbench { margin-top: 24px; }
 html.native-shell .activity-section { margin-top: 46px; }
 html.native-shell .page-foot { margin-top: 18px; }
+
+/* --------------------------------------------------------------------------
+   Native compact shell (macOS small window)
+   The full browser layout is unchanged; this only applies inside the app.
+   -------------------------------------------------------------------------- */
+html.native-shell .topbar { padding-top: 10px; padding-bottom: 3px; }
+html.native-shell .brand-mark { width: 38px; height: 38px; border-radius: 13px; }
+html.native-shell .brand-word { font-size: 20px; }
+html.native-shell .brand-word small { display: none; }
+html.native-shell .network-pill { padding: 6px 11px; font-size: 11px; }
+html.native-shell .top-actions .btn { padding: 7px 10px; font-size: 11px; }
+
+@media (min-width: 700px) and (max-width: 960px) {
+  html.native-shell .workbench {
+    grid-template-columns: 250px minmax(0, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+  }
+  html.native-shell .panel { border-radius: 16px; }
+  html.native-shell .panel-head { margin-bottom: 10px; }
+  html.native-shell .peers-panel { min-height: 0; }
+  html.native-shell .peer-list {
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    max-height: none;
+    padding-bottom: 0;
+  }
+  html.native-shell .peer-name { font-size: 12.5px; }
+  html.native-shell .peer-card { padding: 9px; }
+  html.native-shell .peers-empty { min-height: 188px; padding: 10px 6px; }
+  html.native-shell .peers-empty .empty-art { width: 52px; height: 52px; border-radius: 18px; margin-bottom: 9px; }
+  html.native-shell .peers-empty .empty-art .icon { width: 23px; height: 23px; }
+  html.native-shell .peers-empty strong { font-size: 12px; }
+  html.native-shell .peers-empty p { font-size: 10px; max-width: 100%; line-height: 1.5; }
+  html.native-shell .panel-hint { font-size: 9.5px; margin-top: 8px; }
+  html.native-shell .dropzone { min-height: 160px; padding: 17px 14px 15px; }
+  html.native-shell .dropzone-art { transform: scale(.78); margin-bottom: 2px; }
+  html.native-shell .dropzone h3 { font-size: 22px; }
+  html.native-shell .dropzone-sub { font-size: 11.5px; }
+  html.native-shell .dropzone-note { margin-top: 8px; }
+  html.native-shell .send-options { margin-top: 10px; }
+  html.native-shell .message-field { height: 35px; }
+  html.native-shell .activity-section { margin-top: 22px; }
+  html.native-shell .modal-card { max-width: 520px; }
+}
