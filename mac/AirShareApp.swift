@@ -719,13 +719,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         hiddenLabel.textColor = .labelColor
         hiddenLabel.frame = NSRect(x: 12, y: 8, width: 150, height: 18)
         hiddenRow.addSubview(hiddenLabel)
-        let hiddenSwitch = NSSwitch(frame: NSRect(x: 198, y: 5, width: 38, height: 22))
-        hiddenSwitch.state = deviceHidden ? .on : .off
+        let hiddenSwitch = StealthSwitchView(frame: NSRect(x: 194, y: 3, width: 44, height: 26))
+        hiddenSwitch.isOn = deviceHidden
         hiddenSwitch.target = self
         hiddenSwitch.action = #selector(toggleHiddenSwitch(_:))
-        hiddenSwitch.setAccessibilityLabel("隐身")
         hiddenRow.addSubview(hiddenSwitch)
         hiddenItem.view = hiddenRow
+        hiddenItem.isEnabled = true
         menu.addItem(hiddenItem)
         menu.addItem(.separator())
 
@@ -789,11 +789,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         statusLabel = serviceStatusLabel
     }
 
-    @objc private func toggleHiddenSwitch(_ sender: NSSwitch) {
-        setHidden(sender.state == .on, sender: sender)
+    @objc private func toggleHiddenSwitch(_ sender: StealthSwitchView) {
+        setHidden(sender.isOn, sender: sender)
     }
 
-    private func setHidden(_ desired: Bool, sender: NSSwitch? = nil) {
+    private func setHidden(_ desired: Bool, sender: StealthSwitchView? = nil) {
         guard let url = URL(string: "api/visibility", relativeTo: manager.currentBaseURL()) else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -812,7 +812,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             }
             DispatchQueue.main.async {
                 guard (200...299).contains(code) else {
-                    sender?.state = self.deviceHidden ? .on : .off
+                    sender?.isOn = self.deviceHidden
                     self.showAlert(
                         title: "无法切换隐身模式",
                         message: "后台服务暂时没有响应。请稍后重试，或重新启动服务。",
