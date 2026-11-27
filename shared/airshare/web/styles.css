@@ -1441,3 +1441,8 @@ html.mac-shell .window-close { display: grid; }
 html.mac-shell.utility-mode .window-close { display: none; }
 .window-close:hover { color: var(--ink); background: #fffdf8; }
 .window-close .icon { width: 15px; height: 15px; }
+
+/* macOS send window: leave breathing room under the page close button and
+   keep the window short; the activity card is the only thing below. */
+html.mac-shell .workbench { margin-top: 52px; }
+html.mac-shell .dropzone { min-height: 168px; }

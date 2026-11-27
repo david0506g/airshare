@@ -112,20 +112,23 @@ Section "AirShare" SEC_MAIN
   File /r "${STAGE}\licenses\*.*"
   SetOutPath "$INSTDIR"
 
-  ; WebView2 is a Windows platform runtime; install it if it is not already present.
-  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ; WebView2 is a Windows platform runtime. Run the official bootstrapper every
+  ; time: a registry value can exist while the actual runtime is missing/corrupt,
+  ; which made the app open with "界面引擎初始化失败".
+  DetailPrint "正在安装/检查 Microsoft Edge WebView2 运行时..."
+  ExecWait '"$INSTDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $1
+  ${If} $1 != 0
+    MessageBox MB_ICONEXCLAMATION "WebView2 运行时安装程序返回 $1。AirShare 界面需要 Microsoft Edge WebView2 Runtime；请连接网络后重新运行安装程序，或手动安装。"
+  ${EndIf}
+  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${If} $0 == ""
-    ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+    ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${EndIf}
   ${If} $0 == ""
     ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${EndIf}
   ${If} $0 == ""
-    DetailPrint "正在安装 Microsoft Edge WebView2 运行时..."
-    ExecWait '"$INSTDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $1
-    ${If} $1 != 0
-      MessageBox MB_ICONEXCLAMATION "WebView2 运行时没有安装成功。AirShare 界面需要它；请连接网络后重新运行安装程序，或手动安装 Microsoft Edge WebView2 Runtime。"
-    ${EndIf}
+    MessageBox MB_ICONEXCLAMATION "没有检测到 Microsoft Edge WebView2 Runtime。请连接网络后手动安装，然后重新打开 AirShare：$\r$\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703"
   ${EndIf}
 
   ; .NET 10 Desktop Runtime is not bundled. Start the helper asynchronously so

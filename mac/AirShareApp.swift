@@ -398,7 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             defer: false
         )
         window.title = appName
-        window.minSize = NSSize(width: 600, height: 480)
+        window.minSize = NSSize(width: 600, height: 420)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.setFrameAutosaveName("AirShareMainWindowSendOnlyV1")
@@ -945,7 +945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         pendingPrepareSendWindow = true
         leaveUtilityWindowChrome()
         window?.title = appName
-        window?.setContentSize(NSSize(width: 640, height: 540))
+        window?.setContentSize(NSSize(width: 640, height: 400))
         window?.center()
         showMainWindow(nil)
         pendingPeerSelection = peerId

@@ -141,12 +141,52 @@ namespace AirShareTray
                 false);
         }
 
+        private void LogWebViewInfo(string message)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
+                File.AppendAllText(_logPath, $"[{DateTime.Now:O}] {message}\n");
+            }
+            catch { }
+        }
+
+        private void LogWebViewFailure(string context, Exception error)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
+                File.AppendAllText(_logPath, $"[{DateTime.Now:O}] WebView2 {context} failed: {error}\n");
+            }
+            catch { }
+        }
+
         private async Task InitializeWebViewAsync()
         {
             if (_webViewReady || _webViewInitializing) return;
             _webViewInitializing = true;
             try
             {
+                string? webViewVersion = null;
+                try
+                {
+                    webViewVersion = CoreWebView2Environment.GetAvailableBrowserVersionString();
+                }
+                catch (Exception ex)
+                {
+                    LogWebViewFailure("GetAvailableBrowserVersionString", ex);
+                }
+                if (string.IsNullOrWhiteSpace(webViewVersion))
+                {
+                    ShowErrorPage(
+                        "未找到 Microsoft Edge WebView2 Runtime。AirShare 的界面需要它。\n\n" +
+                        "请安装 WebView2 Runtime 后重新打开 AirShare：\n" +
+                        "https://go.microsoft.com/fwlink/p/?LinkId=2124703\n\n" +
+                        "也可以重新运行 AirShare 安装程序自动安装。");
+                    return;
+                }
+                LogWebViewInfo($"WebView2 Runtime {webViewVersion}");
+
                 var webViewData = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "AirShare", "WebView2");
@@ -184,13 +224,20 @@ namespace AirShareTray
                     await ConnectUntilReadyAsync(40);
                 }
             }
-            catch (WebView2RuntimeNotFoundException)
+            catch (WebView2RuntimeNotFoundException ex)
             {
-                ShowErrorPage("未找到 Microsoft Edge WebView2 运行时。请重新运行 AirShare 安装程序，它会自动安装该组件。");
+                LogWebViewFailure("EnsureCoreWebView2Async", ex);
+                ShowErrorPage(
+                    "未找到 Microsoft Edge WebView2 Runtime。请重新运行 AirShare 安装程序自动安装，或手动安装后重试：\n" +
+                    "https://go.microsoft.com/fwlink/p/?LinkId=2124703");
             }
             catch (Exception ex)
             {
-                ShowErrorPage("界面引擎初始化失败：" + ex.Message);
+                LogWebViewFailure("InitializeWebViewAsync", ex);
+                ShowErrorPage(
+                    "界面引擎初始化失败：" + ex.Message + "\n\n" +
+                    "详细错误已写入后台日志。若提示缺少 WebView2，请安装后重试：\n" +
+                    "https://go.microsoft.com/fwlink/p/?LinkId=2124703");
             }
             finally
             {

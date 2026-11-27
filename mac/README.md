@@ -3,7 +3,7 @@
 状态：**已实现**（v0.2.0）。原生 Swift/AppKit 窗口 + 菜单栏，内嵌 `WKWebView` 显示共用 UI；后台是用户级 launchd 服务。
 
 - 目标系统：macOS 12+，Apple Silicon（当前构建为 arm64）
-- 主窗口默认 **640 × 540**（标题栏另计），只显示发送区，不列附近设备、不显示最近传输；菜单栏直接列出附近设备
+- 发送窗口默认 **640 × 400**（无原生标题栏），只显示“发送文件 给 设备名”、拖拽区和传输进度；菜单栏直接列出附近设备
 - 内置 Python 运行时：目标 Mac 不需要安装 Python
 - 安装：DMG → `/Applications/AirShare.app`
 - 后台服务：`~/Library/LaunchAgents/com.airshare.backend.plist`
