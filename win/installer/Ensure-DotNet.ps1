@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $logDir = Join-Path $env:ProgramData 'AirShare'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
