@@ -42,7 +42,7 @@ pythonw.exe -m airshare --service-mode --home ProgramData --downloads Public
 
 WebView2 缺失时，安装器会运行 Microsoft 官方 bootstrapper 安装；Windows 11 通常已内置。
 
-安装器每次都会运行 Microsoft 官方 WebView2 引导程序，并检查运行时注册；界面初始化失败会写入 `C:\ProgramData\AirShare\airshare.log`。
+安装器每次都会运行 Microsoft 官方 WebView2 引导程序（非静默，会显示 Microsoft 自己的下载进度），并检查运行时注册；界面初始化失败会写入 `C:\ProgramData\AirShare\airshare.log`。
 
 安装器会检查 `Microsoft.WindowsDesktop.App` 10.x：
 - 已存在则直接继续；

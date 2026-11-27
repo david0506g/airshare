@@ -115,8 +115,8 @@ Section "AirShare" SEC_MAIN
   ; WebView2 is a Windows platform runtime. Run the official bootstrapper every
   ; time: a registry value can exist while the actual runtime is missing/corrupt,
   ; which made the app open with "界面引擎初始化失败".
-  DetailPrint "正在安装/检查 Microsoft Edge WebView2 运行时..."
-  ExecWait '"$INSTDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $1
+  DetailPrint "正在启动 Microsoft Edge WebView2 安装程序（如需下载，请查看弹出的进度窗口）..."
+  ExecWait '"$INSTDIR\MicrosoftEdgeWebview2Setup.exe" /install' $1
   ${If} $1 != 0
     MessageBox MB_ICONEXCLAMATION "WebView2 运行时安装程序返回 $1。AirShare 界面需要 Microsoft Edge WebView2 Runtime；请连接网络后重新运行安装程序，或手动安装。"
   ${EndIf}
