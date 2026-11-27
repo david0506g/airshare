@@ -1625,16 +1625,14 @@
   window.__airshareRefresh = refreshState;
   window.__airshareSelectPeer = function (peerId) {
     const peer = (S.data && S.data.peers || []).find((item) => item.id === peerId && item.online);
-    if (!peer) {
-      toast("这台设备已经离线", "warn");
-      return;
-    }
+    if (!peer) return false;
     selectPeer(peerId);
     const dropzone = $("#dropzone");
     if (dropzone) {
       window.scrollTo({ top: 0, behavior: "smooth" });
       window.setTimeout(() => dropzone.focus({ preventScroll: true }), 180);
     }
+    return true;
   };
 
   // ------------------------------------------------------------------ go

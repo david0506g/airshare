@@ -1314,18 +1314,28 @@ html.native-shell .top-actions .btn { padding: 7px 10px; font-size: 11px; }
 .settings-folder-value strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* macOS: device selection lives in the menu bar; the tiny window is send-only. */
-html.mac-shell .peers-panel { display: none; }
-html.mac-shell .workbench { grid-template-columns: minmax(0, 1fr); gap: 0; }
-html.mac-shell .target-pill { display: none; }
+html.mac-shell .peers-panel,
+html.win-shell .peers-panel { display: none; }
+html.mac-shell .workbench,
+html.win-shell .workbench { grid-template-columns: minmax(0, 1fr); gap: 0; }
+html.mac-shell .target-pill,
+html.win-shell .target-pill { display: none; }
 
-/* The macOS window is only the send sheet; keep the drop zone compact. */
-html.mac-shell .dropzone { min-height: 182px; padding: 16px 14px 14px; }
-html.mac-shell .dropzone-art { transform: scale(.82); margin-bottom: 2px; }
-html.mac-shell .dropzone h3 { font-size: 22px; }
-html.mac-shell .dropzone-note { margin-top: 8px; }
-html.mac-shell .send-options { margin-top: 10px; }
-html.mac-shell .message-field { height: 36px; }
-html.mac-shell .activity-section { margin-top: 20px; }
+/* Native send windows are only the send sheet; keep the drop zone compact. */
+html.mac-shell .dropzone,
+html.win-shell .dropzone { min-height: 182px; padding: 16px 14px 14px; }
+html.mac-shell .dropzone-art,
+html.win-shell .dropzone-art { transform: scale(.82); margin-bottom: 2px; }
+html.mac-shell .dropzone h3,
+html.win-shell .dropzone h3 { font-size: 22px; }
+html.mac-shell .dropzone-note,
+html.win-shell .dropzone-note { margin-top: 8px; }
+html.mac-shell .send-options,
+html.win-shell .send-options { margin-top: 10px; }
+html.mac-shell .message-field,
+html.win-shell .message-field { height: 36px; }
+html.mac-shell .activity-section,
+html.win-shell .activity-section { margin-top: 20px; }
 
 /* The macOS send window is not a history browser. */
 html.mac-shell .history-section { display: none; }

@@ -18,6 +18,8 @@ namespace AirShareTray
 {
     internal sealed class MainForm : Form
     {
+        private sealed record PeerMenuEntry(string Id, string Name, string Platform);
+
         private const string AppTitle = "AirShare";
         private readonly bool _startHidden;
         private readonly WebView2 _webView;
@@ -25,6 +27,8 @@ namespace AirShareTray
         private readonly ContextMenuStrip _trayMenu;
         private readonly ToolStripMenuItem _statusMenuItem;
         private readonly ToolStripMenuItem _hiddenMenuItem;
+        private readonly ToolStripMenuItem _devicesHeader;
+        private readonly List<ToolStripMenuItem> _deviceMenuItems = new();
         private readonly ToolStripMenuItem _autoStartMenuItem;
         private readonly System.Windows.Forms.Timer _healthTimer;
         private readonly System.Windows.Forms.Timer _incomingTimer;
@@ -44,6 +48,8 @@ namespace AirShareTray
         private bool _webViewInitializing;
         private bool _hidden;
         private IncomingDialog? _incomingDialog;
+        private List<PeerMenuEntry> _onlinePeers = new();
+        private string? _pendingPeerId;
         private string _baseUrl = "http://127.0.0.1:47824/";
         private string _lastNavigatedUrl = "";
 
@@ -62,9 +68,8 @@ namespace AirShareTray
             _logPath = Path.Combine(_dataDir, "airshare.log");
 
             Text = AppTitle;
-            Width = 1180;
-            Height = 820;
-            MinimumSize = new Size(900, 620);
+            ClientSize = new Size(640, 540);
+            MinimumSize = new Size(620, 500);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(244, 240, 230);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
@@ -87,9 +92,12 @@ namespace AirShareTray
             _trayMenu.Items.Add(open);
             _statusMenuItem = new ToolStripMenuItem("后台服务：正在连接…") { Enabled = false };
             _trayMenu.Items.Add(_statusMenuItem);
-            _hiddenMenuItem = new ToolStripMenuItem("隐身（别人看不到我）");
+            _hiddenMenuItem = new ToolStripMenuItem("隐身");
             _hiddenMenuItem.Click += async (_, _) => await ToggleHiddenAsync();
             _trayMenu.Items.Add(_hiddenMenuItem);
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _devicesHeader = new ToolStripMenuItem("附近设备") { Enabled = false };
+            _trayMenu.Items.Add(_devicesHeader);
             _trayMenu.Items.Add(new ToolStripSeparator());
             _trayMenu.Items.Add(new ToolStripMenuItem("打开接收文件夹", null, (_, _) => OpenReceivedFolder()));
             _trayMenu.Items.Add(new ToolStripMenuItem("查看后台日志", null, (_, _) => OpenLog()));
@@ -104,6 +112,7 @@ namespace AirShareTray
             _trayMenu.Items.Add(_autoStartMenuItem);
             _trayMenu.Items.Add(new ToolStripSeparator());
             _trayMenu.Items.Add(new ToolStripMenuItem("退出托盘（后台服务继续运行）", null, (_, _) => QuitTray()));
+            RebuildDeviceMenu();
             _notifyIcon.ContextMenuStrip = _trayMenu;
             _notifyIcon.DoubleClick += (_, _) => ShowAirShare();
             _notifyIcon.BalloonTipClicked += (_, _) => ShowAirShare();
@@ -282,6 +291,30 @@ namespace AirShareTray
                         BeginInvoke(new Action(() => UpdateHiddenState(hidden)));
                     }
                 }
+                var peers = new List<PeerMenuEntry>();
+                if (document.RootElement.TryGetProperty("peers", out var peersElement) &&
+                    peersElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var peer in peersElement.EnumerateArray())
+                    {
+                        if (!peer.TryGetProperty("online", out var online) || online.ValueKind != JsonValueKind.True)
+                            continue;
+                        if (!peer.TryGetProperty("id", out var idElement)) continue;
+                        var id = idElement.GetString();
+                        if (string.IsNullOrWhiteSpace(id)) continue;
+                        var name = peer.TryGetProperty("name", out var nameElement)
+                            ? (nameElement.GetString() ?? "附近的设备")
+                            : "附近的设备";
+                        var platform = peer.TryGetProperty("platform", out var platformElement)
+                            ? (platformElement.GetString() ?? "")
+                            : "";
+                        peers.Add(new PeerMenuEntry(id, name, platform));
+                    }
+                }
+                if (IsHandleCreated && !IsDisposed)
+                {
+                    BeginInvoke(new Action(() => UpdateOnlinePeers(peers)));
+                }
                 if (!document.RootElement.TryGetProperty("incoming", out var incoming) ||
                     incoming.ValueKind != JsonValueKind.Array)
                 {
@@ -313,6 +346,85 @@ namespace AirShareTray
             finally
             {
                 _incomingPollBusy = false;
+            }
+        }
+
+        private void UpdateOnlinePeers(List<PeerMenuEntry> peers)
+        {
+            if (_trayMenu.Visible) return;
+            if (peers.SequenceEqual(_onlinePeers)) return;
+            _onlinePeers = peers;
+            RebuildDeviceMenu();
+        }
+
+        private void RebuildDeviceMenu()
+        {
+            if (_trayMenu.Visible) return;
+            foreach (var item in _deviceMenuItems)
+            {
+                _trayMenu.Items.Remove(item);
+                item.Dispose();
+            }
+            _deviceMenuItems.Clear();
+
+            var headerIndex = _trayMenu.Items.IndexOf(_devicesHeader);
+            if (headerIndex < 0) return;
+            var insertAt = headerIndex + 1;
+            if (_onlinePeers.Count == 0)
+            {
+                var empty = new ToolStripMenuItem("未发现附近的 AirShare 设备") { Enabled = false };
+                _trayMenu.Items.Insert(insertAt, empty);
+                _deviceMenuItems.Add(empty);
+                return;
+            }
+            foreach (var peer in _onlinePeers)
+            {
+                var item = new ToolStripMenuItem($"发送给 {peer.Name}")
+                {
+                    Tag = peer.Id,
+                    ToolTipText = peer.Platform
+                };
+                item.Click += (_, _) => OpenPeerFromTray(peer.Id);
+                _trayMenu.Items.Insert(insertAt++, item);
+                _deviceMenuItems.Add(item);
+            }
+        }
+
+        private async void OpenPeerFromTray(string peerId)
+        {
+            _pendingPeerId = peerId;
+            ShowAirShare();
+            await ApplyPendingPeerSelectionAsync();
+        }
+
+        private async Task ApplyPendingPeerSelectionAsync()
+        {
+            for (var attempt = 0; attempt < 12 && !string.IsNullOrEmpty(_pendingPeerId); attempt++)
+            {
+                if (_webViewReady && _webView.CoreWebView2 is not null)
+                {
+                    try
+                    {
+                        await _webView.CoreWebView2.ExecuteScriptAsync(
+                            "window.__airshareRefresh && window.__airshareRefresh()");
+                        await Task.Delay(300);
+                        if (string.IsNullOrEmpty(_pendingPeerId)) break;
+                        var peerId = _pendingPeerId;
+                        var result = await _webView.CoreWebView2.ExecuteScriptAsync(
+                            "window.__airshareSelectPeer ? window.__airshareSelectPeer(" +
+                            JsonSerializer.Serialize(peerId) + ") : false");
+                        if (string.Equals(result, "true", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _pendingPeerId = null;
+                            break;
+                        }
+                    }
+                    catch
+                    {
+                        // The WebView may still be navigating; retry.
+                    }
+                }
+                await Task.Delay(350);
             }
         }
 

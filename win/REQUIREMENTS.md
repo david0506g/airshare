@@ -45,9 +45,10 @@
 ### 托盘与 UI
 
 - `AirShareTray.exe` 为 .NET 10 WinForms 原生程序（framework-dependent），使用 `NotifyIcon`；主窗口嵌入 WebView2。
+- 主窗口默认 ClientSize 640×540，`win-shell` 隐藏附近设备列表和最近传输，只保留发送区/进度。
 - 安装器不内置 .NET 运行时，而是检查 `Microsoft.WindowsDesktop.App` 10.x，缺失时下载官方 Desktop Runtime 并静默安装。
 - 关闭主窗口只隐藏到托盘；托盘双击/菜单可重新打开。
-- 托盘菜单：打开 AirShare、隐身模式、打开接收文件夹、查看日志、重新连接、登录时启动托盘、退出托盘。
+- 托盘菜单：打开 AirShare、隐身、附近设备（动态列出在线设备，点击“发送给…”直接打开窗口并选中）、打开接收文件夹、查看日志、重新连接、登录时启动托盘、退出托盘。
 - WebView2 只加载 `127.0.0.1` 本地 UI，不打开外部浏览器。
 - “退出托盘”停止本机提醒，但不停止服务；文档必须明确。
 
