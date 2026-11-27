@@ -99,7 +99,7 @@ namespace AirShareTray
             var settingsItem = new ToolStripMenuItem("设置…");
             settingsItem.Click += async (_, _) => await OpenWebModalFromTray("#settings-btn");
             _trayMenu.Items.Add(settingsItem);
-            var inviteItem = new ToolStripMenuItem("手机加入…");
+            var inviteItem = new ToolStripMenuItem("手机扫码…");
             inviteItem.Click += async (_, _) => await OpenWebModalFromTray("#invite-btn");
             _trayMenu.Items.Add(inviteItem);
             _trayMenu.Items.Add(new ToolStripSeparator());

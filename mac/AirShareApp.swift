@@ -761,7 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         menu.addItem(.separator())
 
-        let inviteItem = NSMenuItem(title: "手机加入…", action: #selector(openInviteFromMenu(_:)), keyEquivalent: "")
+        let inviteItem = NSMenuItem(title: "手机扫码…", action: #selector(openInviteFromMenu(_:)), keyEquivalent: "")
         inviteItem.target = self
         menu.addItem(inviteItem)
 
