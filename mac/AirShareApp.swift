@@ -323,6 +323,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var deviceHidden = false
     private var activeSendPeerId: String?
     private var pendingOpenInvite = false
+    private var pendingPrepareSendWindow = false
+    private var utilityWindowChrome = false
     private var incomingQueue: [[String: Any]] = []
     private var incomingPanel: IncomingPanelController?
     private var pendingPeerSelection: String?
@@ -900,6 +902,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // MARK: Native shell actions
 
+    private func enterUtilityWindowChrome() {
+        guard let window else { return }
+        if utilityWindowChrome { return }
+        utilityWindowChrome = true
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.standardWindowButton(.closeButton)?.isHidden = true
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
+        window.isMovableByWindowBackground = true
+    }
+
+    private func leaveUtilityWindowChrome() {
+        guard let window else { return }
+        if !utilityWindowChrome { return }
+        utilityWindowChrome = false
+        window.styleMask.remove(.fullSizeContentView)
+        window.titlebarAppearsTransparent = false
+        window.titleVisibility = .visible
+        window.standardWindowButton(.closeButton)?.isHidden = false
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = false
+        window.standardWindowButton(.zoomButton)?.isHidden = false
+        window.isMovableByWindowBackground = false
+    }
+
     private func showUtilityWindow(title: String, size: NSSize) {
         activeSendPeerId = nil
         guard let window else { return }
@@ -912,6 +940,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     @objc private func choosePeerFromMenu(_ sender: NSMenuItem) {
         guard let peerId = sender.representedObject as? String, !peerId.isEmpty else { return }
         activeSendPeerId = peerId
+        pendingOpenSettings = false
+        pendingOpenInvite = false
+        pendingPrepareSendWindow = true
+        leaveUtilityWindowChrome()
         window?.title = appName
         window?.setContentSize(NSSize(width: 640, height: 540))
         window?.center()
@@ -934,6 +966,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     private func applyPendingUIRequests() {
         guard loadedURLString != nil else { return }
+        if pendingPrepareSendWindow {
+            pendingPrepareSendWindow = false
+            webView.evaluateJavaScript(
+                "window.__airsharePrepareSendWindow && window.__airsharePrepareSendWindow();",
+                completionHandler: nil
+            )
+        }
         if let peerId = pendingPeerSelection {
             pendingPeerSelection = nil
             let escaped = peerId
@@ -967,6 +1006,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         switch action {
         case "chooseDownloadsFolder":
             changeDownloadsFolder(nil)
+        case "utilityOpened":
+            enterUtilityWindowChrome()
         case "openLogs":
             openLogs(nil)
         case "reinstallService":
@@ -1175,10 +1216,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     private func documentUtilityModeEnded() {
+        leaveUtilityWindowChrome()
         window?.title = appName
     }
 
     func windowWillClose(_ notification: Notification) {
+        leaveUtilityWindowChrome()
         activeSendPeerId = nil
         // The menu bar item and the background service stay available.
     }

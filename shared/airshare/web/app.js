@@ -1710,6 +1710,10 @@
 
   // Native shells use these to drive the desktop shell without a browser URL.
   window.__airshareRefresh = refreshState;
+  window.__airsharePrepareSendWindow = function () {
+    document.documentElement.classList.remove("utility-mode");
+    if (S.modalOpen) closeModal(false);
+  };
   window.__airshareOpenUtility = function (kind) {
     document.documentElement.classList.add("utility-mode");
     if (kind === "settings") {
@@ -1717,6 +1721,7 @@
     } else if (kind === "invite") {
       $("#invite-btn")?.click();
     }
+    if (S.modalOpen) postNative("utilityOpened");
   };
   window.__airshareSelectPeer = function (peerId) {
     const peer = (S.data && S.data.peers || []).find((item) => item.id === peerId && item.online);
