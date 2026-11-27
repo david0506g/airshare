@@ -841,7 +841,6 @@ input:focus, select:focus { outline: none; }
   align-items: flex-start;
   gap: 14px;
   backdrop-filter: blur(12px);
-  animation: fadeUp 0.25s ease both;
 }
 .transfer-card.request { border-color: #efcfba; background: linear-gradient(100deg, rgba(255, 248, 239, 0.9), rgba(255, 253, 247, 0.8)); box-shadow: 0 14px 38px rgba(195, 112, 66, 0.09); }
 .transfer-card.failed { border-color: #e9c4b9; background: #fdf7f2; }
@@ -1380,3 +1379,15 @@ html.win-shell .activity-list { gap: 8px; }
 
 .settings-links { flex-wrap: wrap; }
 .danger-link { color: #a64b32 !important; }
+
+.compose-target {
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--muted);
+  margin-left: 8px;
+  overflow-wrap: anywhere;
+}
+html.mac-shell .compose-target,
+html.win-shell .compose-target { font-size: 14px; }

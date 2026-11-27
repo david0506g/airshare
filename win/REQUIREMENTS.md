@@ -45,7 +45,7 @@
 ### 托盘与 UI
 
 - `AirShareTray.exe` 为 .NET 10 WinForms 原生程序（framework-dependent），使用 `NotifyIcon`；主窗口嵌入 WebView2。
-- 主窗口默认 ClientSize 640×540，`win-shell` 隐藏顶栏、附近设备列表、留言、发送按钮和最近传输，只保留“发送文件 → 拖拽区 → 进度”。
+- 主窗口默认 ClientSize 640×540，`win-shell` 隐藏顶栏、附近设备列表、留言、发送按钮和最近传输，只保留“发送文件 给 设备名 → 拖拽区 → 进度”；进度卡不得每次轮询重放出现动画。
 - 目标设备离线时关闭发送窗口；没有设备不打开窗口。
 - 安装器不内置 .NET 运行时，而是检查 `Microsoft.WindowsDesktop.App` 10.x，缺失时下载官方 Desktop Runtime 并静默安装。
 - 关闭主窗口只隐藏到托盘；托盘双击/菜单可重新打开。

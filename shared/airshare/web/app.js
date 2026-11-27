@@ -11,6 +11,8 @@
     data: null,
     session: null,
     selectedPeerId: null,
+    lastTargetName: "",
+    pendingPeerSelection: "",
     files: [],
     sending: false,
     outgoingFiles: new Map(),
@@ -393,6 +395,10 @@
 
   function applyState(data) {
     const peers = new Set((data.peers || []).filter((p) => p.online).map((p) => p.id));
+    if (S.pendingPeerSelection && peers.has(S.pendingPeerSelection)) {
+      S.selectedPeerId = S.pendingPeerSelection;
+      S.pendingPeerSelection = "";
+    }
     if (S.selectedPeerId && !peers.has(S.selectedPeerId)) {
       S.selectedPeerId = null;
       if (S.initialized) toast("之前选择的设备离线了，请重新选择", "warn");
@@ -545,6 +551,11 @@
   // ------------------------------------------------------------------ render local selection
   function renderSelection(force = false) {
     const peer = selectedPeer();
+    if (peer) S.lastTargetName = peer.name;
+    const targetTitle = $("#compose-target");
+    if (targetTitle) {
+      targetTitle.textContent = S.lastTargetName ? `给 ${S.lastTargetName}` : "";
+    }
     const total = S.files.reduce((sum, item) => sum + item.file.size, 0);
     const count = S.files.length;
     const active = hasLiveOutgoing();
@@ -1505,6 +1516,8 @@
     $("#send-btn").addEventListener("click", sendSelected);
     $("#clear-target").addEventListener("click", () => {
       S.selectedPeerId = null;
+      S.lastTargetName = "";
+      S.pendingPeerSelection = "";
       renderPeers();
       renderSelection();
     });
@@ -1667,6 +1680,7 @@
       return;
     }
     S.selectedPeerId = id;
+    S.pendingPeerSelection = "";
     renderPeers();
     renderSelection();
     if (isSmallScreen() && S.files.length) {
@@ -1697,7 +1711,11 @@
   window.__airshareRefresh = refreshState;
   window.__airshareSelectPeer = function (peerId) {
     const peer = (S.data && S.data.peers || []).find((item) => item.id === peerId && item.online);
-    if (!peer) return false;
+    if (!peer) {
+      S.pendingPeerSelection = peerId;
+      return false;
+    }
+    S.pendingPeerSelection = "";
     selectPeer(peerId);
     const dropzone = $("#dropzone");
     if (dropzone) {
