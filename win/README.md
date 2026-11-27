@@ -1,0 +1,76 @@
+# AirShare for Windows
+
+状态：**已实现，交叉构建完成，待真实 Windows 完整验收**（v0.2.0）。原生 C Win32 服务 + .NET 8 WinForms 托盘 + WebView2。目标机器不需要安装 Python、.NET、浏览器或任何命令行工具。
+
+- 目标系统：Windows 10/11 x64
+- 安装：`AirShare-0.2.0-Windows-Setup.exe`（管理员权限）
+- 服务：SCM 服务 `AirShare`，LocalSystem，开机自启，失败自动恢复
+- 托盘：登录启动，关闭窗口只隐藏，收到请求时响铃/弹提醒并打开确认框
+- 数据：`C:\ProgramData\AirShare\`
+- 接收：`C:\Users\Public\AirShare\`
+- 日志：`C:\ProgramData\AirShare\{airshare,service}.log`
+
+## 架构
+
+```text
+AirShareTray.exe (WinForms/WebView2, 用户会话)
+        │ HTTP 127.0.0.1:47824
+AirShareService.exe (原生 C, Session 0, LocalSystem)
+        │ CreateProcess
+pythonw.exe -m airshare --service-mode --home ProgramData --downloads Public
+```
+
+- 服务不是计划任务，也不是 Electron；SCM 服务负责在开机后、用户登录前拉起后端。
+- 服务在 Session 0 无法操作用户桌面，所以接收文件放 Public，托盘菜单负责“打开接收文件夹/日志”。
+- 托盘独立轮询 `/api/state`：发现 pending 请求时，弹托盘提醒、播系统提示音、显示窗口并刷新 WebView；即使主窗口没打开也不会漏。
+- 从托盘菜单“退出托盘”会停止本机提醒（服务仍继续接收）；建议只关闭窗口。
+
+## 安装器
+
+安装器会：
+
+1. 结束并删除旧批处理版遗留的 `AirShare` 计划任务，移除旧程序目录（保留已收文件）；
+2. 安装 `tray/`、`service/`、自带 Python `runtime/` 到 `C:\Program Files\AirShare`；
+3. 注册 SCM 服务 `AirShare` 与失败重启策略；
+4. 添加 Windows 防火墙入站规则；
+5. 创建桌面/开始菜单快捷方式和卸载项；
+6. 写入当前用户登录启动托盘。
+
+WebView2 缺失时，安装器会运行 Microsoft 官方 bootstrapper 安装；Windows 11 通常已内置。
+
+## 构建
+
+```bash
+DOTNET=/path/to/dotnet ./win/scripts/build-installer.sh
+# => dist/AirShare-0.2.0-Windows-Setup.exe
+```
+
+构建机需要：
+
+- .NET 8 SDK（`dotnet publish` 交叉发布 win-x64，自包含）
+- MinGW-w64（`x86_64-w64-mingw32-gcc` / `windres`）
+- NSIS（`makensis`）
+- 仓库 `win/vendor/python-3.13.17-embed-amd64.zip`
+
+## 源码
+
+```text
+service/AirShareService.c   原生 C Win32 SCM 服务包装器
+service/service.rc          服务版本/icon 资源
+tray/*.cs                   WinForms 托盘、WebView2、接收提醒轮询
+tray/AirShareTray.csproj    .NET 8 Windows Desktop 项目
+installer/AirShare.nsi      NSIS 安装/卸载脚本
+installer/AirShare.ico
+licenses/                   .NET / WebView2 许可证
+vendor/                     Python embed、WebView2 bootstrapper
+scripts/build-installer.sh
+```
+
+需求与验收：[REQUIREMENTS.md](REQUIREMENTS.md)。服务机制：[../docs/SERVICE.md](../docs/SERVICE.md)。
+
+## 已知限制
+
+- Windows 包由 macOS 交叉构建；尚未在真实 Windows 上执行完整安装验收。
+- 没有商业代码签名证书；SmartScreen 可能提示未知发布者。
+- WebView2 是 Windows 系统界面组件；完全离线且缺少 WebView2 的机器需要预先分发运行时。
+- 接收提醒依赖托盘进程；完全退出托盘后不会弹提醒。

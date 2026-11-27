@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.venv-build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# AirShare runtime files (if a demo home is created inside the repo)
+.airshare/
+
+# Build outputs; release binaries are attached to Gitee Releases, not committed
+build/
+dist/
+*.log
+*.dmg
+
+# macOS build / IDE
+mac/*.iconset
+mac/.build/
+.DS_Store
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+
+# Windows native build
+win/tray/bin/
+win/tray/obj/
+win/tray/publish/
+win/service/*.res
+win/service/AirShareService.exe
+win/installer/*.nsi.bak
+*.user
+
+# Editors
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

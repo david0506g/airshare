@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "airshare-local"
+version = "0.2.0"
+description = "AirShare — friendly local-network file transfer for Mac, Windows and phones"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { file = "LICENSE" }
+authors = [{ name = "AirShare contributors" }]
+keywords = ["file-transfer", "lan", "airdrop", "local", "privacy"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Environment :: Web Environment",
+]
+dependencies = []
+
+[project.scripts]
+airshare = "airshare.cli:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["airshare*"]
+
+[tool.setuptools.package-data]
+airshare = [
+    "web/*.html",
+    "web/*.css",
+    "web/*.js",
+    "web/*.webmanifest",
+    "web/icons/*.svg",
+    "web/icons/*.png",
+]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501"]

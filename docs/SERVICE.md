@@ -1,0 +1,197 @@
+# 后台服务与系统集成
+
+AirShare 现在是“一次安装，后台常驻”的程序。应用本身负责界面与服务管理，传输服务独立运行，因此关闭窗口、退出菜单栏甚至不打开界面，都不影响别人给你传文件。
+
+这里说明它实际安装了什么、为什么这样设计、怎么验证和恢复。
+
+## macOS
+
+### 安装内容
+
+| 内容 | 路径 |
+| --- | --- |
+| 原生 App（含内置 Python 运行时与后端） | `/Applications/AirShare.app` |
+| 用户级 launchd 服务 | `~/Library/LaunchAgents/com.airshare.backend.plist` |
+| 后台程序副本（从 App 自动同步） | `~/Library/Application Support/AirShare/backend/AirShareBackend` |
+| 配置/历史/设备身份 | `~/Library/Application Support/AirShare/` |
+| 接收的文件 | `~/Downloads/AirShare/` |
+| 后台日志 | `~/Library/Logs/AirShare/` |
+
+`AirShare.app` 首次打开时会把自带的后台程序同步到 Application Support，然后注册并启动 `com.airshare.backend`。
+
+- `RunAtLoad = true`：登录后自动启动。
+- `KeepAlive = true`：进程退出或崩溃后由 launchd 自动拉起。
+- `ThrottleInterval = 5`：避免崩溃循环刷屏。
+- 服务以**当前用户**身份运行，因此能访问你的下载目录，不需要 root，也没有管理员密码弹窗。
+- 服务收到新的接收请求时会用 `open -b com.airshare.app` 激活 AirShare；App 自带的轮询会显示接收确认、发 macOS 通知并播放提示音。因此即使主窗口关闭或 App 已退出，请求仍会被带回前台（App 必须在 Applications 中）。
+- 首次使用需要在“系统设置 → 通知 → AirShare”允许通知；即使拒绝通知，窗口仍会被带回前台。
+
+这是用户级 launchd 服务，不是开机前运行的 root LaunchDaemon。这样设计是为了让文件进入当前用户的文件夹；它也意味着需要用户登录后才会启动。
+
+### 验证
+
+```bash
+launchctl print gui/$(id -u)/com.airshare.backend | head -20
+curl http://127.0.0.1:47824/api/public/info
+```
+
+打开 App 菜单 **服务 → 重新启动后台服务** 可手动重启。菜单栏的纸飞机图标也能重新打开主窗口。
+
+### App 更新
+
+新版本 App 替换到 `/Applications` 后，第一次打开时：
+
+1. App 检查内置的后台 build token；
+2. 停止旧服务；
+3. 更新 Application Support 中的后台副本；
+4. 重新注册并启动；
+5. 打开界面。
+
+配置、历史和文件不受影响。
+
+### 卸载
+
+在 App 内选择 **服务 → 卸载后台服务…**，确认后会停止服务并移除 launchd plist 和后台程序副本；配置/历史默认保留，可在 Finder 中手动删除。App 本身需要拖到废纸篓。
+
+如果 App 已损坏无法打开，可以在终端执行：
+
+```bash
+launchctl bootout gui/$(id -u)/com.airshare.backend 2>/dev/null || true
+rm -f "$HOME/Library/LaunchAgents/com.airshare.backend.plist"
+rm -rf "$HOME/Library/Application Support/AirShare/backend"
+```
+
+接收到的文件不会被上面的命令删除。
+
+### 签名说明
+
+当前构建使用 Developer ID Application 证书签名，主程序和内部 Python 运行时都带同一签名；但还没有 notarize。当前 Mac 上从本机构建/复制不会有 Gatekeeper 隔离属性；如果通过互联网发给其他 Mac，可能需要在 Finder 中右键 → 打开，或在“系统设置 → 隐私与安全性”中允许。消除这一步需要 Apple 公证凭据（notarytool 的 Apple ID / App Store Connect API key）。
+
+## Windows
+
+### 安装内容
+
+Windows 安装包自带 Python 3.13 嵌入运行时和 .NET 8 运行时，**目标电脑不需要安装 Python、.NET 或命令行工具**。
+
+| 内容 | 路径 |
+| --- | --- |
+| 程序目录 | `C:\Program Files\AirShare\` |
+| 原生服务包装器 | `C:\Program Files\AirShare\service\AirShareService.exe` |
+| 托盘程序/WinForms + WebView2 | `C:\Program Files\AirShare\tray\AirShareTray.exe` |
+| 自带 Python 运行时 | `C:\Program Files\AirShare\runtime\pythonw.exe` |
+| 配置/历史/日志 | `C:\ProgramData\AirShare\` |
+| 接收的文件 | `C:\Users\Public\AirShare\` |
+| Windows 服务 | 服务管理器中的 `AirShare` |
+| 托盘启动项 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AirShareTray` |
+| 桌面/开始菜单 | `AirShare`、卸载入口 |
+| 设置 > 应用 | `AirShare` 卸载条目 |
+
+安装需要管理员权限，因为要注册真正的 Windows 服务、添加入站防火墙规则并写入 Program Files。
+
+### 后台运行方式
+
+安装器运行：
+
+```text
+AirShareService.exe --install
+```
+
+`AirShareService.exe` 是一个原生 C Win32 服务包装器，通过 SCM API 注册：
+
+```text
+服务名：AirShare
+启动类型：自动
+账户：LocalSystem
+恢复：失败后 5 秒 / 15 秒 / 60 秒重启
+```
+
+服务启动后运行内嵌 Python：
+
+```text
+pythonw.exe -m airshare --no-browser --service-mode \
+  --home C:\ProgramData\AirShare \
+  --downloads C:\Users\Public\AirShare \
+  --parent-pid <service pid>
+```
+
+- `--service-mode` 让本机 UI 隐藏“打开接收文件夹”等会落到 Session 0 的按钮；
+- 托盘程序独立轮询待确认请求并负责本机提醒；
+- 服务包装器守护 Python 子进程，异常退出后重启；
+- SCM 服务本身异常退出时由 Windows 恢复策略重启；
+- 服务开机即启动，不要求用户先登录；
+- 服务运行在 Session 0，因此不能直接操作当前用户的桌面或私人下载目录；
+- 接收文件因此放在所有用户可访问的 `C:\Users\Public\AirShare`，托盘菜单可以直接打开。
+
+### 托盘界面
+
+托盘程序 `AirShareTray.exe` 是 .NET 8 WinForms 原生程序：
+
+- 使用 `NotifyIcon` 常驻任务栏；
+- 使用 Microsoft Edge WebView2 控件承载同一套 AirShare UI；
+- 关闭主窗口只是隐藏到托盘，后台服务继续；
+- 托盘菜单：打开 AirShare、打开接收文件夹、查看日志、重新连接界面、登录时启动托盘、退出托盘；
+- 托盘轮询到新的待确认请求时，会自动显示窗口、播放提示音并弹出提醒；
+- 退出托盘只退出界面，不停止 Windows 服务；
+- 安装器写入当前用户 Run 键，登录时自动启动托盘；也可以在托盘菜单里取消。
+
+WebView2 是 Windows 的应用界面组件，不是打开外部 Edge/Chrome 浏览器。Windows 11 和大多数 Windows 10 已自带；安装器在缺失时会运行 Microsoft 的 WebView2 引导安装程序。若公司完全离线且没有 WebView2，需要预先分发 WebView2 Runtime。
+
+### 接收提醒
+
+托盘程序每 1.8 秒从本机服务读取一次待确认请求：
+
+- 有新请求时，即使主窗口隐藏，也会弹出托盘提醒并播放系统提示音；
+- 同时自动显示 AirShare 窗口，并让 WebView 立即刷新状态，接收确认框会出现在最前面；
+- 只对尚未提醒过的请求提醒一次，不会每 2 秒重复弹；
+- 关闭窗口只是隐藏，提醒仍然有效；
+- 从托盘菜单“退出托盘”会停止本机提醒（服务仍继续接收）；下一次登录或从开始菜单打开托盘后恢复。
+
+### 查看与重启
+
+```powershell
+Get-Service AirShare
+sc.exe qc AirShare
+sc.exe queryex AirShare
+Get-Content C:\ProgramData\AirShare\service.log -Tail 50
+Get-Content C:\ProgramData\AirShare\airshare.log -Tail 50
+```
+
+- 重启服务（管理员 PowerShell）：`Restart-Service AirShare`
+- 停止服务：`Stop-Service AirShare`
+- 查看接收目录：托盘菜单“打开接收文件夹”
+
+### 更新
+
+重新运行新版安装器即可。安装器会先停止并删除旧服务和旧托盘进程，替换 `tray/`、`service/`、`runtime/`，然后注册并启动新服务。`C:\ProgramData\AirShare` 和 `C:\Users\Public\AirShare` 不会删除。
+
+### 卸载
+
+设置 → 应用 → 已安装的应用 → **AirShare** → 卸载，或开始菜单卸载入口。
+
+卸载会：
+
+1. 关闭托盘；
+2. 调用 `AirShareService.exe --uninstall` 停止并删除 SCM 服务；
+3. 删除防火墙规则和当前用户托盘启动项；
+4. 删除 `C:\Program Files\AirShare`；
+5. 保留 `C:\ProgramData\AirShare` 和 `C:\Users\Public\AirShare`，避免误删历史与文件。
+
+### 防火墙
+
+安装器会添加名为 `AirShare` 的入站规则，程序为：
+
+```text
+C:\Program Files\AirShare\runtime\pythonw.exe
+```
+
+如果公司组策略删除了规则，局域网发现和接收会失败；需要重新允许该程序（专用/域网络）。
+
+## 为什么 UI 是 Web 技术
+
+界面是一套本地 Web UI，但两个桌面端都是原生外壳：
+
+- macOS：Swift/AppKit 窗口 + `WKWebView`，Dock 图标、原生菜单栏、菜单栏状态项、服务控制；
+- Windows：.NET WinForms 原生托盘程序 + `WebView2` 控件，任务栏托盘、原生窗口、服务控制；
+- 真正的文件传输、发现、接收确认和磁盘写入都在后台服务中完成。
+
+这样同一套界面可以同时服务桌面和手机，同时保留原生外壳、后台服务、开机启动和崩溃恢复。手机通过浏览器加入，不需要安装 App。Windows 不会打开外部 Edge/Chrome 窗口，也不使用 Electron。

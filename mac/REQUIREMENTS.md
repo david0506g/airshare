@@ -1,0 +1,107 @@
+# macOS 端需求与技术约束
+
+状态：已实现，版本 0.2.0。本文既是当前实现记录，也是后续改动的验收基线。
+
+## 1. 目标
+
+在 Mac 上提供一个**不需要终端、不需要安装 Python**的正式桌面程序：
+
+- 双击 DMG 安装到 Applications；
+- 有原生窗口和菜单栏图标；
+- 关闭窗口/退出 App 后，接收请求仍能被发现并提醒；
+- 接收文件保存在用户可访问的目录；
+- 局域网内与其他 Mac、Windows、手机互通。
+
+## 2. 系统与构建范围
+
+| 项 | 要求 |
+| --- | --- |
+| 最低系统 | macOS 12 |
+| 架构 | Apple Silicon arm64（当前产物）；Intel 需单独构建 x86_64 |
+| 构建工具 | Xcode command line tools：`swiftc`、`iconutil`、`hdiutil`、`codesign` |
+| 后端构建 | Python 3.9+ + PyInstaller |
+| 签名 | 有 Developer ID 时自动签名；无证书时可 ad-hoc，但无法消除 Gatekeeper 公证提示 |
+| 公证 | 尚未完成；需要 Apple notarytool 凭据 |
+
+## 3. 功能需求
+
+### 安装与启动
+
+- 用户把 `AirShare.app` 拖入 `/Applications` 即可；不能要求用户安装 Python、Homebrew 或命令行工具。
+- 首次启动自动准备并加载用户级 launchd 服务，不要求 root，不写入系统级 LaunchDaemon。
+- 再次启动 App 不能产生重复的后台实例或重复端口占用。
+
+### 主界面
+
+- 原生 `NSWindow` + `WKWebView`；支持关闭、最小化、缩放、窗口状态恢复。
+- 菜单栏常驻纸飞机状态项，提供打开主窗口、打开接收目录、查看日志、重新启动/卸载服务、退出 App。
+- 不提供“在浏览器中打开”入口；浏览器只用于手机访问，不作为 Mac 桌面 UI 的回退。
+
+### 接收与提醒
+
+- 新的接收请求必须由用户明确确认，不能静默落盘。
+- 主窗口隐藏/App 最小化/App 已退出时，收到请求必须：
+  1. 把 AirShare 唤醒或带到前台；
+  2. 显示系统通知（在用户允许通知时）和提示音；
+  3. 显示 Web UI 的接收确认框；
+  4. 若 App 未运行，launchd 后端通过 `open -b com.airshare.app` 拉起 App。
+- 已提醒的请求不得每 2 秒重复轰炸；新请求使用新的 transfer id 再提醒。
+- 用户拒绝通知权限时，窗口仍必须被带到前台。
+
+### 后台服务
+
+- launchd label：`com.airshare.backend`。
+- `RunAtLoad=true`、`KeepAlive=true`、`ThrottleInterval=5`。
+- 服务以当前用户身份运行，以便访问 `~/Downloads/AirShare`。
+- 服务用 `--notify-desktop` 激活 App；不得在普通 CLI/测试中触发窗口。
+- App 更新时比较 backend build token 与 plist；必要时 bootout、等待卸载、同步后端、bootstrap，并轮询就绪（不能因 launchctl 竞态失败）。
+- 服务进程异常退出由 launchd 拉起。
+
+### 数据与文件
+
+| 数据 | 路径 |
+| --- | --- |
+| 配置/历史/设备身份 | `~/Library/Application Support/AirShare/` |
+| 后端副本 | `~/Library/Application Support/AirShare/backend/` |
+| 接收文件 | `~/Downloads/AirShare/` |
+| 日志 | `~/Library/Logs/AirShare/` |
+
+- 接收文件夹不覆盖已有文件；新建独立文件夹。
+- 路径清洗、ZIP 下载、远程访问码等由 shared 后端保证。
+
+## 4. 技术实现
+
+- `AirShareApp.swift`：AppKit/WKWebView/菜单栏/服务管理/通知轮询。
+- `ServiceManager`：plist 生成、build token、launchctl bootout/bootstrap 重试、文件同步。
+- `UNUserNotificationCenter` + `NSUserNotification` 兼容路径（当前用前者）；通知点击激活主窗口。
+- 服务参数：`--no-browser --notify-desktop --home ... --downloads ...`。
+- 接收提醒轮询 `GET /api/state`：2 秒间隔，先本机回环，不需要访问码。
+- App 设置 `LSMinimumSystemVersion=12.0`；构建时显式 `-target arm64-apple-macos12.0`。
+
+## 5. 非功能要求
+
+- 无遥测、无外部 CDN、无云端中转。
+- 传输为可信局域网明文 HTTP；不得宣称加密。
+- 安装后无需管理员权限。
+- 首次本地网络/防火墙提示必须能被用户理解。
+- 服务更新要保留配置、历史和接收文件。
+- 构建产物必须可重复：后端、签名、DMG 都由脚本生成。
+
+## 6. 验收清单
+
+- [ ] 干净 Mac 上拖入 Applications，首次打开成功，无需 Python。
+- [ ] `launchctl print gui/$(id -u)/com.airshare.backend` 显示 running。
+- [ ] 关闭窗口后从另一台设备发送，窗口自动回到前台并显示接收确认。
+- [ ] 完全退出 App 后从另一台设备发送，App 被重新拉起并显示确认。
+- [ ] 拒绝 macOS 通知权限后，窗口仍能回前台。
+- [ ] 断开网络后服务不崩溃；恢复网络后重新发现。
+- [ ] 更新 App 后 build token 同步、服务重启成功、历史保留。
+- [ ] 卸载服务后 plist/后台副本移除，接收文件保留。
+- [ ] `codesign --verify --deep --strict` 通过；如对外分发，notarize 后 `spctl` 通过。
+
+## 7. 已知限制 / 后续
+
+- 当前仅 arm64；Intel 构建需要在 x86_64 环境重新跑 PyInstaller 与签名。
+- 未 notarize，Gatekeeper 可能拦截。
+- 接收提醒依赖 App 位于 Applications 且包标识仍为 `com.airshare.app`。
+- 传输层加密、长期设备身份、断点续传不在本阶段。

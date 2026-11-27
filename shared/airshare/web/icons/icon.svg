@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="AirShare">
+  <defs>
+    <linearGradient id="bg" x1="140" y1="80" x2="880" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#234f43"/>
+      <stop offset="1" stop-color="#0f2923"/>
+    </linearGradient>
+    <linearGradient id="plane" x1="300" y1="280" x2="740" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fffaf0"/>
+      <stop offset="1" stop-color="#e9e0cf"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(700 260) rotate(125) scale(560)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f07a51" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#f07a51" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="240" fill="url(#bg)"/>
+  <rect width="1024" height="1024" rx="240" fill="url(#glow)"/>
+  <circle cx="512" cy="512" r="334" fill="none" stroke="#f8f1e5" stroke-opacity=".12" stroke-width="3"/>
+  <circle cx="512" cy="512" r="420" fill="none" stroke="#f8f1e5" stroke-opacity=".07" stroke-width="2"/>
+  <path d="M772 276 238 510c-29 13-27 54 3 64l173 56 62 177c12 35 60 36 74 2l192-489c9-23-13-46-37-38L489 568l-73-62 356-230Z" fill="url(#plane)"/>
+  <path d="m489 568 255-288-176 369-36-100-43 19Z" fill="#e96743"/>
+  <path d="M392 512c46-10 98-13 147-8" fill="none" stroke="#173b32" stroke-opacity=".18" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="810" cy="754" r="24" fill="#e96743"/>
+  <circle cx="208" cy="718" r="13" fill="#f8f1e5" fill-opacity=".5"/>
+</svg>

@@ -1,0 +1,1582 @@
+/* ==========================================================================
+   AirShare web client — no framework, no build step, no external resources.
+   ========================================================================== */
+(() => {
+  "use strict";
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+  const S = {
+    data: null,
+    session: null,
+    selectedPeerId: null,
+    files: [],
+    sending: false,
+    outgoingFiles: new Map(),
+    uploading: new Set(),
+    uploadBlocked: new Set(),
+    filesFingerprint: "",
+    historyExpanded: false,
+    historyFingerprint: "",
+    dismissedPending: new Set(),
+    seenCompleted: new Set(),
+    seenDeclined: new Set(),
+    initialized: false,
+    pollBusy: false,
+    pollTimer: null,
+    sessionPaused: false,
+    pollFailures: 0,
+    modalOpen: null,
+    focusBeforeModal: null,
+    requestTransferId: null,
+    requestBusy: false,
+    inviteIndex: 0,
+    loading: false,
+  };
+
+  const STATUS_TEXT = {
+    starting: "准备中",
+    offering: "联系中",
+    waiting: "等待确认",
+    accepted: "准备传输",
+    uploading: "发送中",
+    receiving: "接收中",
+    completed: "已完成",
+    declined: "已拒绝",
+    canceled: "已取消",
+    failed: "未完成",
+    expired: "已过期",
+    pending: "待确认",
+  };
+  const ACTIVE_OUT = new Set(["starting", "offering", "waiting", "accepted", "uploading"]);
+  const ACTIVE_IN = new Set(["pending", "accepted", "receiving"]);
+
+  // ------------------------------------------------------------------ utilities
+  function esc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[ch]));
+  }
+
+  function formatBytes(value) {
+    const size = Number(value) || 0;
+    if (size < 1024) return `${size} B`;
+    const units = ["KB", "MB", "GB", "TB"];
+    let amount = size / 1024;
+    let index = 0;
+    while (amount >= 1024 && index < units.length - 1) {
+      amount /= 1024;
+      index += 1;
+    }
+    const digits = amount >= 100 ? 0 : amount >= 10 ? 1 : 2;
+    return `${amount.toFixed(digits).replace(/\.0+$/, "")} ${units[index]}`;
+  }
+
+  function initials(name) {
+    const clean = String(name || "?").trim();
+    return Array.from(clean)[0] || "?";
+  }
+
+  function toneFor(value) {
+    let hash = 0;
+    const text = String(value || "");
+    for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+    return hash % 8;
+  }
+
+  function avatarHtml(name, id, extraClass = "") {
+    return `<span class="avatar tone-${toneFor(id || name)} ${extraClass}">${esc(initials(name))}</span>`;
+  }
+
+  function platformIcon(platform) {
+    const value = String(platform || "").toLowerCase();
+    if (value.includes("ios") || value.includes("android") || value.includes("phone")) return "i-phone";
+    if (value.includes("linux")) return "i-devices";
+    return "i-laptop";
+  }
+
+  function svgIcon(name, cls = "icon") {
+    return `<svg class="${cls}" aria-hidden="true"><use href="#${name}"></use></svg>`;
+  }
+
+  function relativeTime(timestamp) {
+    if (!timestamp) return "";
+    const then = new Date(Number(timestamp) * 1000);
+    const diff = Date.now() - then.getTime();
+    if (diff < 45 * 1000) return "刚刚";
+    if (diff < 60 * 60 * 1000) return `${Math.max(1, Math.floor(diff / 60000))} 分钟前`;
+    const today = new Date();
+    const sameDay = then.toDateString() === today.toDateString();
+    const hhmm = then.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    if (sameDay) return `今天 ${hhmm}`;
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    if (then.toDateString() === yesterday.toDateString()) return `昨天 ${hhmm}`;
+    if (then.getFullYear() === today.getFullYear()) return `${then.getMonth() + 1} 月 ${then.getDate()} 日`;
+    return `${then.getFullYear()}/${then.getMonth() + 1}/${then.getDate()}`;
+  }
+
+  function expiryText(epoch) {
+    if (!epoch) return "5 分钟内有效";
+    const seconds = Math.max(0, Number(epoch) - Date.now() / 1000);
+    if (seconds <= 0) return "已过期";
+    const minutes = Math.ceil(seconds / 60);
+    return `约 ${minutes} 分钟内有效`;
+  }
+
+  function fileCountText(count) {
+    return `${count} 个文件`;
+  }
+
+  function extOf(name) {
+    const parts = String(name || "").split(".");
+    return parts.length > 1 ? parts.pop().slice(0, 5).toLowerCase() : "";
+  }
+
+  function fileIcon(name) {
+    return svgIcon("i-file");
+  }
+
+  function statusClass(status) {
+    return ["completed", "failed", "declined", "canceled", "expired"].includes(status)
+      ? `status-${status}`
+      : "status-completed";
+  }
+
+  function selectedPeer() {
+    if (!S.data || !S.selectedPeerId) return null;
+    return S.data.peers.find((peer) => peer.id === S.selectedPeerId && peer.online) || null;
+  }
+
+  function activeOutgoing() {
+    if (!S.data) return [];
+    return S.data.outgoing.filter((item) => ACTIVE_OUT.has(item.status));
+  }
+
+  function hasLiveOutgoing() {
+    return activeOutgoing().length > 0;
+  }
+
+  function isSmallScreen() {
+    return window.matchMedia("(max-width: 680px)").matches;
+  }
+
+  function setButtonBusy(button, busy, label = "处理中…") {
+    if (!button) return;
+    if (busy) {
+      if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
+      button.disabled = true;
+      button.classList.add("loading");
+      button.innerHTML = `<span class="spinner"></span><span>${esc(label)}</span>`;
+    } else {
+      if (button.dataset.originalHtml) {
+        button.innerHTML = button.dataset.originalHtml;
+        delete button.dataset.originalHtml;
+      }
+      button.classList.remove("loading");
+      button.disabled = false;
+    }
+  }
+
+  function toast(message, type = "success", duration = 4300) {
+    const stack = $("#toast-stack");
+    if (!stack) return;
+    const existing = $$(".toast", stack).some((node) => node.dataset.message === message);
+    if (existing) return;
+    const icon = type === "error" ? "i-x" : type === "warn" ? "i-clock" : "i-check";
+    const node = document.createElement("div");
+    node.className = `toast ${type === "error" ? "toast-error" : type === "warn" ? "toast-warn" : ""}`;
+    node.dataset.message = message;
+    node.innerHTML = `${svgIcon(icon)}<span>${esc(message)}</span>`;
+    stack.appendChild(node);
+    window.setTimeout(() => {
+      node.classList.add("leaving");
+      window.setTimeout(() => node.remove(), 240);
+    }, duration);
+  }
+
+  class ApiError extends Error {
+    constructor(message, status, body) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+      this.body = body;
+    }
+  }
+
+  async function api(path, options = {}) {
+    const { method = "GET", json, body, headers: extraHeaders, timeout } = options;
+    const headers = new Headers(extraHeaders || {});
+    if (method !== "GET" && method !== "HEAD") headers.set("X-AirShare-Request", "1");
+    let payload = body;
+    if (json !== undefined) {
+      headers.set("Content-Type", "application/json");
+      payload = JSON.stringify(json);
+    }
+    const controller = timeout ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), timeout) : null;
+    let response;
+    try {
+      response = await fetch(path, {
+        method,
+        headers,
+        body: payload,
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller ? controller.signal : undefined,
+      });
+    } finally {
+      if (timer) window.clearTimeout(timer);
+    }
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch { data = null; }
+    }
+    if (!response.ok) {
+      const message = (data && data.error) || `请求失败（HTTP ${response.status}）`;
+      if (response.status === 401 && !path.startsWith("/api/session")) {
+        showLogin("访问已过期，请重新输入访问码。");
+      }
+      throw new ApiError(message, response.status, data);
+    }
+    return data || {};
+  }
+
+  // ------------------------------------------------------------------ boot
+  async function init() {
+    bindEvents();
+    const joinMessage = pendingJoinMessage();
+    stripJoinQuery();
+    try {
+      const session = await fetch("/api/session", { credentials: "same-origin", cache: "no-store" }).then((r) => r.json());
+      S.session = session;
+      if (session.authenticated) {
+        showApp();
+        await refreshState();
+      } else {
+        showLogin(joinMessage);
+      }
+    } catch (error) {
+      showLogin("无法连接到 AirShare。请确认程序仍在运行，然后刷新页面。");
+    }
+  }
+
+  function pendingJoinMessage() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("join") === "invalid") return "这张加入链接已失效，请重新扫描电脑上的二维码。";
+    if (params.get("join") === "missing") return "加入链接不完整，请重新扫描二维码。";
+    return "";
+  }
+
+  function stripJoinQuery() {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("join")) return;
+    params.delete("join");
+    const query = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (query ? `?${query}` : ""));
+  }
+
+  function showLogin(message = "") {
+    S.sessionPaused = true;
+    clearPollTimer();
+    const login = $("#login-view");
+    const app = $("#app");
+    login.hidden = false;
+    app.hidden = true;
+    document.body.classList.remove("modal-open");
+    closeModal(true);
+    const name = (S.session && S.session.device_name) || "这台设备";
+    $("#login-lede").textContent = `输入「${name}」屏幕上显示的 6 位访问码，即可开始收发文件。`;
+    if (message) showFormError("login-error", message);
+    else hideFormError("login-error");
+    window.setTimeout(() => {
+      const input = $("#login-code");
+      if (input && !input.disabled) input.focus();
+    }, 80);
+  }
+
+  function showApp() {
+    S.sessionPaused = false;
+    $("#login-view").hidden = true;
+    $("#app").hidden = false;
+    hideFormError("login-error");
+  }
+
+  async function submitLogin(event) {
+    event.preventDefault();
+    if (S.loading) return;
+    const input = $("#login-code");
+    const code = input.value.replace(/\D/g, "").slice(0, 6);
+    input.value = code;
+    if (code.length !== 6) {
+      showFormError("login-error", "请输入完整的 6 位访问码。");
+      input.focus();
+      return;
+    }
+    const button = $("#login-submit");
+    S.loading = true;
+    hideFormError("login-error");
+    setButtonBusy(button, true, "正在验证…");
+    try {
+      await api("/api/session/unlock", { method: "POST", json: { code } });
+      S.sessionPaused = false;
+      showApp();
+      input.value = "";
+      S.loading = false;
+      setButtonBusy(button, false);
+      await refreshState();
+      toast("已加入 AirShare");
+    } catch (error) {
+      S.loading = false;
+      setButtonBusy(button, false);
+      showFormError("login-error", error.message || "访问码不正确");
+      input.select();
+      input.closest("form")?.classList.remove("shake");
+      // Force a reflow so the class can be re-applied.
+      void input.offsetWidth;
+      input.closest("form")?.classList.add("shake");
+    }
+  }
+
+  function showFormError(id, message) {
+    const node = $(`#${id}`);
+    if (!node) return;
+    node.textContent = message;
+    node.hidden = false;
+  }
+
+  function hideFormError(id) {
+    const node = $(`#${id}`);
+    if (!node) return;
+    node.hidden = true;
+    node.textContent = "";
+  }
+
+  // ------------------------------------------------------------------ polling / state
+  function schedulePoll(delay = null) {
+    clearPollTimer();
+    if (S.sessionPaused) return;
+    const wait = delay || (document.hidden ? 3000 : S.uploading.size ? 700 : 1400);
+    S.pollTimer = window.setTimeout(refreshState, wait);
+  }
+
+  function clearPollTimer() {
+    if (S.pollTimer) {
+      window.clearTimeout(S.pollTimer);
+      S.pollTimer = null;
+    }
+  }
+
+  async function refreshState() {
+    if (S.pollBusy || S.sessionPaused) return;
+    S.pollBusy = true;
+    try {
+      const data = await api("/api/state");
+      S.data = data;
+      S.pollFailures = 0;
+      hideOfflineBanner();
+      applyState(data);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        S.sessionPaused = true;
+      } else {
+        S.pollFailures += 1;
+        if (S.pollFailures >= 2) showOfflineBanner();
+      }
+    } finally {
+      S.pollBusy = false;
+      schedulePoll(S.uploading.size ? 650 : null);
+    }
+  }
+
+  function applyState(data) {
+    const peers = new Set((data.peers || []).filter((p) => p.online).map((p) => p.id));
+    if (S.selectedPeerId && !peers.has(S.selectedPeerId)) {
+      S.selectedPeerId = null;
+      if (S.initialized) toast("之前选择的设备离线了，请重新选择", "warn");
+      renderSelection();
+    }
+
+    const outgoing = data.outgoing || [];
+    const incoming = data.incoming || [];
+    const pending = incoming.filter((item) => item.status === "pending");
+    for (const id of Array.from(S.dismissedPending)) {
+      if (!pending.some((item) => item.id === id)) S.dismissedPending.delete(id);
+    }
+    for (const item of outgoing) {
+      if (["completed", "declined", "canceled", "expired"].includes(item.status)) {
+        S.outgoingFiles.delete(item.id);
+        S.uploadBlocked.delete(item.id);
+      }
+      if (S.initialized && !S.seenDeclined.has(item.id) && ["declined", "expired"].includes(item.status)) {
+        toast(item.status === "declined"
+          ? `「${item.peer_name}」没有接收这次传输`
+          : "接收确认已过期，文件没有发送", "warn");
+        S.seenDeclined.add(item.id);
+      }
+    }
+    for (const item of incoming) {
+      if (item.status === "completed" && !S.seenCompleted.has(item.id)) {
+        if (S.initialized) {
+          toast(S.data.local
+            ? `「${item.peer_name}」发来的文件已收到`
+            : `文件已保存到电脑，可在最近传输中下载到本机`);
+        }
+        S.seenCompleted.add(item.id);
+      }
+    }
+
+    renderAll();
+    maybeAutoUpload();
+    if (!S.initialized) {
+      S.initialized = true;
+      // Seed after the first render, so existing history does not toast.
+      for (const item of incoming) if (item.status === "completed") S.seenCompleted.add(item.id);
+      for (const item of outgoing) if (["declined", "expired"].includes(item.status)) S.seenDeclined.add(item.id);
+    }
+    maybeOpenRequest();
+    if (S.modalOpen === "request" && S.requestTransferId) {
+      const current = pending.find((item) => item.id === S.requestTransferId);
+      if (!current) closeModal(false);
+    }
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderPeers();
+    renderSelection();
+    renderActivity();
+    renderHistory();
+  }
+
+  function showOfflineBanner() {
+    const banner = $("#offline-banner");
+    if (banner) banner.hidden = false;
+    const pill = $("#network-pill");
+    if (pill) pill.classList.add("is-offline");
+  }
+
+  function hideOfflineBanner() {
+    const banner = $("#offline-banner");
+    if (banner) banner.hidden = true;
+    const pill = $("#network-pill");
+    if (pill) pill.classList.remove("is-offline");
+  }
+
+  // ------------------------------------------------------------------ render header / peers
+  function renderHeader() {
+    if (!S.data) return;
+    const device = S.data.device || {};
+    const peers = (S.data.peers || []).filter((p) => p.online);
+    $("#self-name").textContent = device.name || "我的设备";
+    $("#self-platform").textContent = device.platform || "电脑";
+    $("#self-avatar").textContent = initials(device.name);
+    $("#app-version").textContent = `v${(S.data.app && S.data.app.version) || "0.1.0"}`;
+    const label = $("#network-label");
+    if (S.data.local) {
+      const hasNetwork = Boolean(device.lan_urls && device.lan_urls.length);
+      label.textContent = peers.length
+        ? `${peers.length} 台设备在线`
+        : hasNetwork ? "正在寻找附近设备" : "未检测到局域网";
+    } else {
+      label.textContent = `已加入 ${device.name || "这台电脑"}`;
+    }
+    const invite = $("#invite-btn");
+    if (invite) invite.hidden = !S.data.local;
+    const pending = (S.data.incoming || []).filter((item) => item.status === "pending").length;
+    document.title = pending ? `(${pending}) AirShare · 有新的接收请求` : "AirShare · 把文件轻轻送过去";
+  }
+
+  function renderPeers() {
+    if (!S.data) return;
+    const peers = (S.data.peers || []).filter((p) => p.online);
+    $("#peer-count").textContent = String(peers.length);
+    const list = $("#peer-list");
+    if (!peers.length) {
+      list.innerHTML = `
+        <div class="peers-empty">
+          <span class="empty-art">${svgIcon("i-wifi")}</span>
+          <div><strong>附近还没有设备</strong><p>让对方也打开 AirShare。自动发现需要两台设备在同一个 Wi-Fi、热点或蓝牙网络里。</p></div>
+        </div>`;
+    } else {
+      list.innerHTML = peers.map((peer) => {
+        const selected = peer.id === S.selectedPeerId;
+        const manual = peer.manual ? `<span class="dot"></span>已保存` : "";
+        return `
+          <div class="peer-card ${selected ? "selected" : ""}" role="button" tabindex="0" data-peer-id="${esc(peer.id)}" aria-pressed="${selected}" aria-label="选择 ${esc(peer.name)}" title="${esc(peer.address || peer.name)}">
+            ${avatarHtml(peer.name, peer.id)}
+            <span class="peer-main">
+              <span class="peer-name">${esc(peer.name)}</span>
+              <span class="peer-sub">${svgIcon(platformIcon(peer.platform), "icon peer-platform-icon")}${esc(peer.platform || "设备")}${manual}</span>
+            </span>
+            ${selected
+              ? `<span class="peer-check">${svgIcon("i-check")}</span>`
+              : `<button class="peer-forget" type="button" data-action="forget-peer" title="移除已保存的设备" aria-label="移除 ${esc(peer.name)}"${peer.manual ? "" : " hidden"}>${svgIcon("i-x")}</button>`}
+            ${svgIcon("i-arrow-right", "icon peer-arrow")}
+          </div>`;
+      }).join("");
+    }
+    const discoveryError = S.data.discovery_error || "";
+    $("#peer-hint").textContent = peers.length
+      ? "点击设备即可选中。接收方确认后，文件才会开始传输。"
+      : discoveryError
+        ? `${discoveryError}。也可以点“手动添加设备”填写对方地址。`
+        : "没看到设备？确认对方也打开了 AirShare，并连接到同一个网络。";
+
+    const peer = selectedPeer();
+    const pill = $("#target-pill");
+    const banner = $("#target-banner");
+    if (peer) {
+      pill.classList.add("has-target");
+      pill.innerHTML = `<span class="target-avatar-mini">${esc(initials(peer.name))}</span><span>${esc(peer.name)}</span>`;
+      banner.hidden = false;
+      $("#target-avatar").textContent = initials(peer.name);
+      $("#target-name").textContent = peer.name;
+    } else {
+      pill.classList.remove("has-target");
+      pill.innerHTML = `<span class="target-empty">先选择一台设备</span>`;
+      banner.hidden = true;
+    }
+  }
+
+  // ------------------------------------------------------------------ render local selection
+  function renderSelection(force = false) {
+    const peer = selectedPeer();
+    const total = S.files.reduce((sum, item) => sum + item.file.size, 0);
+    const count = S.files.length;
+    const active = hasLiveOutgoing();
+    const fingerprint = `${count}|${total}|${S.files.map((item) => `${item.path}:${item.file.size}:${item.file.lastModified}`).join(",")}`;
+    const queue = $("#file-queue");
+    if (force || fingerprint !== S.filesFingerprint) {
+      S.filesFingerprint = fingerprint;
+      if (count) {
+        queue.hidden = false;
+        $("#queue-summary").textContent = `${fileCountText(count)} · ${formatBytes(total)}`;
+        $("#queue-list").innerHTML = S.files.map((entry, index) => `
+          <li class="queue-item">
+            <span class="file-type">${fileIcon(entry.file.name)}</span>
+            <span class="queue-item-main">
+              <span class="queue-item-name" title="${esc(entry.path)}">${esc(entry.path)}</span>
+              <span class="queue-item-size">${formatBytes(entry.file.size)}${entry.path !== entry.file.name ? " · 文件夹" : ""}</span>
+            </span>
+            <button class="queue-remove" type="button" data-remove-index="${index}" aria-label="移除 ${esc(entry.file.name)}">${svgIcon("i-x")}</button>
+          </li>`).join("");
+      } else {
+        queue.hidden = true;
+        $("#queue-list").innerHTML = "";
+      }
+    }
+    $("#total-size").textContent = formatBytes(total);
+    $("#file-count").textContent = count ? `${fileCountText(count)}${peer ? "" : " · 等待选择设备"}` : "尚未选择文件";
+    const dropzone = $("#dropzone");
+    const disabled = active || S.sending;
+    dropzone.classList.toggle("disabled", disabled);
+    dropzone.setAttribute("aria-disabled", disabled ? "true" : "false");
+    const sendButton = $("#send-btn");
+    sendButton.disabled = !peer || !count || active || S.sending;
+    let hint = "对方确认后开始传输";
+    let warn = false;
+    if (!peer) {
+      hint = "先选择附近的设备，再放入文件";
+      warn = count > 0;
+    } else if (!count) {
+      hint = `已选择「${peer.name}」，放入文件即可发送`;
+    } else if (active) {
+      hint = "有一项传输正在进行，完成后再发送下一批";
+      warn = true;
+    } else if (S.sending) {
+      hint = "正在向对方发出接收请求…";
+    }
+    const hintNode = $("#send-hint");
+    hintNode.textContent = hint;
+    hintNode.classList.toggle("warn", warn);
+  }
+
+  // ------------------------------------------------------------------ activity
+  function activeIncoming() {
+    if (!S.data) return [];
+    return (S.data.incoming || []).filter((item) => ACTIVE_IN.has(item.status));
+  }
+
+  function visibleOutgoing() {
+    if (!S.data) return [];
+    return (S.data.outgoing || []).filter((item) => ACTIVE_OUT.has(item.status) || (item.status === "failed" && S.outgoingFiles.has(item.id)));
+  }
+
+  function activityTitle(item) {
+    if (item.direction === "in") {
+      return `<strong>${esc(item.peer_name)}</strong><span>发来 ${item.file_count} 个文件</span>`;
+    }
+    return `<strong>发送给 ${esc(item.peer_name)}</strong><span>${item.file_count} 个文件</span>`;
+  }
+
+  function fileChips(item) {
+    const files = item.files || [];
+    if (!files.length) return "";
+    const shown = files.slice(0, 2).map((file) => `<span class="transfer-file-chip">${svgIcon("i-file")}${esc(file.relative_path || file.name)}</span>`);
+    if (files.length > 2) shown.push(`<span class="transfer-file-chip">还有 ${files.length - 2} 个文件</span>`);
+    return `<div class="transfer-files">${shown.join("")}</div>`;
+  }
+
+  function progressHtml(item, outgoing = false) {
+    const percent = Math.max(0, Math.min(100, Number(item.progress) || 0));
+    return `
+      <div class="progress-wrap">
+        <div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div>
+        <div class="progress-meta"><span>${esc(formatBytes(item.transferred))} / ${esc(formatBytes(item.total_size))}</span><strong>${percent}%</strong></div>
+      </div>`;
+  }
+
+  function renderActivity() {
+    if (!S.data) return;
+    const incoming = activeIncoming();
+    const outgoing = visibleOutgoing();
+    const pending = incoming.filter((item) => item.status === "pending").length;
+    const activityNote = $("#activity-note");
+    if (pending) activityNote.textContent = `${pending} 个接收请求等待你确认`;
+    else if (incoming.length + outgoing.length) activityNote.textContent = `${incoming.length + outgoing.length} 项传输进行中`;
+    else activityNote.textContent = "接收请求会在这里等你确认";
+
+    const cards = [...incoming, ...outgoing].sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+    const list = $("#activity-list");
+    if (!cards.length) {
+      list.innerHTML = `<div class="empty-panel">${svgIcon("i-clock")}<span><strong>现在很安静。</strong> 发送文件后，进度和接收请求会出现在这里。</span></div>`;
+      return;
+    }
+
+    list.innerHTML = cards.map((item) => {
+      const isIncoming = item.direction === "in";
+      const isPending = isIncoming && item.status === "pending";
+      const isFailed = item.status === "failed";
+      const hasLocalFiles = S.outgoingFiles.has(item.id);
+      const uploadBlocked = !isIncoming && S.uploadBlocked.has(item.id);
+      let label;
+      if (isPending) label = `<span class="transfer-label request-label">${svgIcon("i-download")}接收请求</span>`;
+      else if (isIncoming) label = `<span class="transfer-label">${svgIcon("i-arrow-down")}正在接收</span>`;
+      else label = `<span class="transfer-label out">${svgIcon("i-arrow-up")}${STATUS_TEXT[item.status] || "发送中"}</span>`;
+
+      let body = "";
+      if (isPending) {
+        body = `
+          <div class="transfer-sub"><span>${esc(formatBytes(item.total_size))}</span><span class="dot"></span><span>${item.file_count} 个文件</span><span class="dot"></span><span class="pending-countdown">${svgIcon("i-clock")}${expiryText(item.expires_at)}</span></div>
+          ${item.message ? `<div class="transfer-message">${esc(item.message)}</div>` : ""}
+          ${fileChips(item)}`;
+      } else if (isIncoming) {
+        body = `
+          <div class="transfer-sub"><span>${esc(formatBytes(item.total_size))}</span><span class="dot"></span><span>${item.file_count} 个文件</span>${item.status === "accepted" ? '<span class="dot"></span><span>准备落盘</span>' : ""}</div>
+          ${progressHtml(item)}`;
+      } else if (item.status === "waiting" || item.status === "offering" || item.status === "starting") {
+        body = `
+          <div class="transfer-sub"><span>${esc(formatBytes(item.total_size))}</span><span class="dot"></span><span>${item.file_count} 个文件</span><span class="dot"></span><span>${STATUS_TEXT[item.status] || "等待"}</span></div>
+          ${item.status === "waiting" ? `<div class="transfer-sub"><span>等待「${esc(item.peer_name)}」在屏幕上点下接收</span></div>` : ""}`;
+      } else if (isFailed || uploadBlocked) {
+        body = `
+          <div class="transfer-sub"><span>${esc(formatBytes(item.total_size))}</span><span class="dot"></span><span>${item.file_count} 个文件</span></div>
+          <div class="transfer-error">${svgIcon("i-x")}<span>${esc(item.error || "发送中断，请重试")}</span></div>
+          ${progressHtml(item)}`;
+      } else {
+        const stale = item.status === "accepted" && !hasLocalFiles && !S.uploading.has(item.id);
+        body = `
+          <div class="transfer-sub"><span>${esc(formatBytes(item.total_size))}</span><span class="dot"></span><span>${item.file_count} 个文件</span>${stale ? '<span class="dot"></span><span>等待此页面开始</span>' : ""}</div>
+          ${progressHtml(item)}
+          ${stale ? `<div class="transfer-error">${svgIcon("i-clock")}<span>页面刷新后无法继续发送这批文件，请取消后重新发送。</span></div>` : ""}`;
+      }
+
+      let actions = "";
+      if (isPending) {
+        actions = `<button class="btn btn-primary" type="button" data-action="review-request" data-id="${esc(item.id)}">查看请求</button>`;
+      } else if (!isIncoming && (item.status === "waiting" || item.status === "offering" || item.status === "starting")) {
+        actions = `<button class="btn btn-ghost" type="button" data-action="cancel-outgoing" data-id="${esc(item.id)}">取消</button>`;
+      } else if (!isIncoming && (isFailed || uploadBlocked) && hasLocalFiles) {
+        actions = `
+          <button class="btn btn-ghost" type="button" data-action="cancel-outgoing" data-id="${esc(item.id)}">放弃</button>
+          <button class="btn btn-primary" type="button" data-action="retry-outgoing" data-id="${esc(item.id)}">重试</button>`;
+      } else if (!isIncoming && item.status === "accepted" && !hasLocalFiles) {
+        actions = `<button class="btn btn-ghost" type="button" data-action="cancel-outgoing" data-id="${esc(item.id)}">取消</button>`;
+      } else if (!isIncoming) {
+        actions = `<span class="queued-label"><span class="spinner"></span>${S.uploading.has(item.id) ? "正在发送" : STATUS_TEXT[item.status] || "处理中"}</span>`;
+      }
+
+      return `
+        <article class="transfer-card ${isPending ? "request" : ""} ${isFailed ? "failed" : ""} ${item.direction}" data-transfer-id="${esc(item.id)}">
+          ${avatarHtml(item.peer_name, item.peer_id, "transfer-avatar")}
+          <div class="transfer-main">
+            <div class="transfer-top">
+              <div>
+                ${label}
+                <div class="transfer-title">${activityTitle(item)}</div>
+                ${body}
+              </div>
+              <div class="transfer-actions">${actions}</div>
+            </div>
+          </div>
+        </article>`;
+    }).join("");
+  }
+
+  // ------------------------------------------------------------------ history
+  function renderHistory(force = false) {
+    if (!S.data) return;
+    const allHistory = S.data.history || [];
+    const retryableIds = new Set(visibleOutgoing().map((item) => item.id));
+    const history = allHistory.filter((item) => !retryableIds.has(item.id));
+    const list = $("#history-list");
+    const toggle = $("#toggle-history");
+    const limit = 6;
+    const fingerprint = JSON.stringify(history.map((item) => [
+      item.id, item.status, item.downloadable, item.can_reveal, item.folder_name,
+    ])) + `|${S.historyExpanded}|${S.data.local}|${Array.from(retryableIds).sort().join(",")}`;
+    toggle.hidden = history.length <= limit;
+    toggle.textContent = S.historyExpanded ? "收起" : "查看全部";
+    if (!force && fingerprint === S.historyFingerprint) return;
+    S.historyFingerprint = fingerprint;
+    const visible = S.historyExpanded ? history : history.slice(0, limit);
+    if (!history.length) {
+      list.innerHTML = `<div class="history-empty">${svgIcon("i-clock")}<span>还没有传输记录。第一次发送后，这里会留下安静的足迹。</span></div>`;
+      return;
+    }
+    list.innerHTML = visible.map((item) => {
+      const isIncoming = item.direction === "in";
+      const completed = item.status === "completed";
+      const files = item.files || [];
+      // On the host itself the received file is already on disk; the native
+      // macOS window does not need a WebKit download. Remote phone clients do.
+      const canDownload = Boolean(item.downloadable && completed && isIncoming && !S.data.local);
+      const archiveHref = !canDownload ? "" : (files.length === 1
+        ? `/api/incoming/${encodeURIComponent(item.id)}/files/${Number(files[0].index)}/download`
+        : `/api/incoming/${encodeURIComponent(item.id)}/download.zip`);
+      const downloadAction = archiveHref
+        ? `<a class="btn btn-ghost" href="${archiveHref}" download title="下载到当前设备" aria-label="下载到当前设备">${svgIcon("i-download")}<span class="btn-text">下载</span></a>`
+        : "";
+      const revealAction = item.can_reveal && S.data.local && completed && !(S.data.device && S.data.device.managed_service)
+        ? `<button class="btn btn-ghost" type="button" data-history-action="reveal" data-id="${esc(item.id)}" title="打开接收文件夹" aria-label="打开接收文件夹">${svgIcon("i-folder-open")}<span class="btn-text">文件夹</span></button>`
+        : "";
+      const actions = `${downloadAction}${revealAction}`;
+      const details = files.length ? `
+        <details class="history-details">
+          <summary>${files.length} 个文件${canDownload ? " · 可下载" : ""}</summary>
+          ${files.map((file) => `
+            <div class="history-file">${svgIcon("i-file")}<span>${esc(file.relative_path || file.name)}</span>${canDownload ? `<a href="/api/incoming/${encodeURIComponent(item.id)}/files/${Number(file.index)}/download">下载</a>` : ""}</div>`).join("")}
+        </details>` : "";
+      return `
+        <div class="history-row">
+          <span class="history-icon ${isIncoming ? "in" : "out"}">${svgIcon(isIncoming ? "i-arrow-down" : "i-arrow-up")}</span>
+          <div class="history-main">
+            <div class="history-title">
+              <strong>${isIncoming ? esc(item.peer_name) : `发送给 ${esc(item.peer_name)}`}</strong>
+              <span>${completed ? (isIncoming ? "发来" : "发出") : (isIncoming ? "来自" : "发给")} ${item.file_count} 个文件</span>
+            </div>
+            <div class="history-meta">
+              <span>${esc(relativeTime(item.created_at))}</span><span class="dot"></span><span>${esc(formatBytes(item.total_size))}</span>
+              ${item.folder_name && completed ? `<span class="dot"></span><span>${esc(item.folder_name)}</span>` : ""}
+            </div>
+            ${details}
+          </div>
+          <div class="history-actions">
+            <span class="history-status ${statusClass(item.status)}">${STATUS_TEXT[item.status] || esc(item.status)}</span>
+            ${actions}
+          </div>
+        </div>`;
+    }).join("");
+  }
+
+  // ------------------------------------------------------------------ incoming request modal
+  function maybeOpenRequest() {
+    if (!S.data || S.sessionPaused || S.modalOpen) return;
+    const pending = (S.data.incoming || []).filter((item) => item.status === "pending");
+    if (!pending.length) return;
+    const next = pending.find((item) => !S.dismissedPending.has(item.id));
+    if (next) openRequest(next);
+  }
+
+  function openRequest(item) {
+    S.requestTransferId = item.id;
+    renderRequestContent(item);
+    openModal("request");
+  }
+
+  function renderRequestContent(item) {
+    const content = $("#request-content");
+    const shown = (item.files || []).slice(0, 120);
+    const more = (item.files || []).length - shown.length;
+    content.innerHTML = `
+      <p class="panel-kicker">INCOMING TRANSFER</p>
+      <h2 id="request-title">有人想发送文件。</h2>
+      <div class="request-sender">
+        ${avatarHtml(item.peer_name, item.peer_id)}
+        <div class="request-sender-main">
+          <strong>${esc(item.peer_name)}</strong>
+          <span>${esc(item.peer_platform || "附近设备")} · ${esc(item.peer_address || "局域网")}</span>
+        </div>
+        <span class="request-expiry">${svgIcon("i-clock")}${esc(expiryText(item.expires_at))}</span>
+      </div>
+      ${item.message ? `<div class="request-message">${esc(item.message)}</div>` : ""}
+      <div class="request-summary">
+        <strong>${esc(formatBytes(item.total_size))}</strong>
+        <span>${item.file_count} 个文件 · ${S.data.local
+          ? `接收后保存到「${esc((S.data.device && S.data.device.download_dir_name) || "AirShare")}」`
+          : "接收后保存到这台电脑，可在最近传输中下载到手机"}</span>
+      </div>
+      <div class="request-file-list">
+        ${shown.map((file) => `<div class="request-file">${svgIcon("i-file")}<span title="${esc(file.relative_path || file.name)}">${esc(file.relative_path || file.name)}</span><em>${esc(formatBytes(file.size))}</em></div>`).join("")}
+        ${more > 0 ? `<div class="request-file"><span class="muted">还有 ${more} 个文件…</span></div>` : ""}
+      </div>
+      <p class="request-save-note">${svgIcon("i-folder")}整个传输会放进一个新文件夹，不会覆盖已有文件。只有你点下“接收文件”后，对方才能开始发送。${S.data.local ? "" : " 接收完成后，从“最近传输”把它下载到手机。"}</p>`;
+  }
+
+  async function respondRequest(accept) {
+    if (!S.requestTransferId || S.requestBusy) return;
+    const id = S.requestTransferId;
+    S.requestBusy = true;
+    const acceptButton = $("#request-accept");
+    const declineButton = $("#request-decline");
+    acceptButton.disabled = true;
+    declineButton.disabled = true;
+    const busyButton = accept ? acceptButton : declineButton;
+    const oldHtml = busyButton.innerHTML;
+    busyButton.innerHTML = `<span class="spinner"></span><span>${accept ? "准备中…" : "拒绝中…"}</span>`;
+    try {
+      await api(`/api/incoming/${encodeURIComponent(id)}/${accept ? "accept" : "decline"}`, { method: "POST" });
+      closeModal(false);
+      S.requestTransferId = null;
+      toast(accept ? "已接受，正在准备接收文件" : "已拒绝这次传输");
+      await refreshState();
+    } catch (error) {
+      toast(error.message || "操作失败", "error");
+      if (error.status === 409 || error.status === 404) {
+        closeModal(false);
+        S.requestTransferId = null;
+        await refreshState();
+      }
+    } finally {
+      S.requestBusy = false;
+      busyButton.innerHTML = oldHtml;
+      acceptButton.disabled = false;
+      declineButton.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------------ modals
+  const MODAL_IDS = ["invite", "request", "add-peer", "settings"];
+
+  function openModal(name) {
+    S.focusBeforeModal = document.activeElement;
+    S.modalOpen = name;
+    const layer = $("#modal-layer");
+    layer.hidden = false;
+    document.body.classList.add("modal-open");
+    MODAL_IDS.forEach((id) => { $(`#${id}-modal`).hidden = id !== name; });
+    window.setTimeout(() => {
+      const modal = $(`#${name}-modal`);
+      if (!modal) return;
+      const preferred = $("[data-autofocus]", modal);
+      if (preferred) preferred.focus({ preventScroll: true });
+      else modal.focus({ preventScroll: true });
+    }, 40);
+  }
+
+  function closeModal(markDismissed = true) {
+    if (!S.modalOpen) {
+      const layer = $("#modal-layer");
+      if (layer) layer.hidden = true;
+      document.body.classList.remove("modal-open");
+      return;
+    }
+    const name = S.modalOpen;
+    if (markDismissed && name === "request" && S.requestTransferId) {
+      S.dismissedPending.add(S.requestTransferId);
+    }
+    MODAL_IDS.forEach((id) => { const node = $(`#${id}-modal`); if (node) node.hidden = true; });
+    $("#modal-layer").hidden = true;
+    document.body.classList.remove("modal-open");
+    S.modalOpen = null;
+    if (name === "request") S.requestTransferId = null;
+    const focus = S.focusBeforeModal;
+    S.focusBeforeModal = null;
+    if (focus && typeof focus.focus === "function" && document.contains(focus)) {
+      window.setTimeout(() => focus.focus({ preventScroll: true }), 20);
+    }
+  }
+
+  function openInvite() {
+    if (!S.data || !S.data.local) return;
+    S.inviteIndex = 0;
+    openModal("invite");
+    renderInvite();
+  }
+
+  function renderInvite() {
+    if (!S.data) return;
+    const device = S.data.device || {};
+    const urls = device.lan_urls || [];
+    $("#invite-code").textContent = device.access_code || "------";
+    const select = $("#address-select");
+    if (!urls.length) {
+      select.innerHTML = `<option>没有检测到局域网地址</option>`;
+      select.disabled = true;
+      $("#join-url").value = "";
+      $("#qr-box").innerHTML = `<div class="muted" style="padding:20px;text-align:center;font-size:11px;line-height:1.6">请先连接 Wi-Fi、手机热点或蓝牙网络</div>`;
+      $("#copy-join").disabled = true;
+      return;
+    }
+    select.disabled = false;
+    $("#copy-join").disabled = false;
+    select.innerHTML = urls.map((item, index) => `<option value="${index}">${esc(item.url)}</option>`).join("");
+    S.inviteIndex = Math.min(S.inviteIndex, urls.length - 1);
+    select.value = String(S.inviteIndex);
+    applyInviteUrl();
+  }
+
+  function applyInviteUrl() {
+    if (!S.data) return;
+    const urls = (S.data.device && S.data.device.lan_urls) || [];
+    const item = urls[S.inviteIndex];
+    if (!item) return;
+    $("#join-url").value = item.join_url;
+    $("#address-select").value = String(S.inviteIndex);
+    const box = $("#qr-box");
+    try {
+      if (typeof qrcode !== "function") throw new Error("QR library missing");
+      const qr = qrcode(0, "M");
+      qr.addData(item.join_url);
+      qr.make();
+      box.innerHTML = qr.createSvgTag(5, 2, "扫码加入 AirShare");
+    } catch (error) {
+      box.innerHTML = `<div class="muted" style="padding:20px;text-align:center;font-size:11px">二维码生成失败，请复制链接</div>`;
+    }
+  }
+
+  async function copyJoinLink() {
+    const value = $("#join-url").value;
+    if (!value) return;
+    let copied = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(value);
+        copied = true;
+      }
+    } catch { copied = false; }
+    if (!copied) {
+      try {
+        const input = $("#join-url");
+        input.focus();
+        input.select();
+        copied = document.execCommand("copy");
+      } catch { copied = false; }
+    }
+    toast(copied ? "加入链接已复制" : "请手动选中链接复制", copied ? "success" : "warn");
+  }
+
+  function openSettings() {
+    if (!S.data) return;
+    const device = S.data.device || {};
+    const local = Boolean(S.data.local);
+    $("#settings-local").hidden = !local;
+    $("#settings-remote").hidden = local;
+    if (local) {
+      $("#device-name-input").value = device.name || "";
+      $("#downloads-name").textContent = device.download_dir_name || "AirShare";
+      const urls = device.lan_urls || [];
+      $("#settings-address").textContent = urls.length ? urls.map((u) => u.url).join("  ") : "未检测到";
+      $("#settings-device-id").textContent = device.id || "—";
+      $("#settings-version").textContent = `v${(S.data.app && S.data.app.version) || "0.2.0"}`;
+      const openFolder = $("#settings-open-folder");
+      if (openFolder) {
+        openFolder.hidden = Boolean(device.managed_service);
+      }
+    } else {
+      $("#remote-host-name").textContent = device.name || "这台电脑";
+      $("#remote-address").textContent = window.location.host;
+    }
+    openModal("settings");
+  }
+
+  async function saveDeviceName() {
+    const input = $("#device-name-input");
+    const name = input.value.trim();
+    if (!name) {
+      toast("设备名不能为空", "warn");
+      input.focus();
+      return;
+    }
+    const button = $("#save-name");
+    setButtonBusy(button, true, "保存中…");
+    try {
+      const result = await api("/api/rename", { method: "POST", json: { name } });
+      if (S.data && S.data.device) S.data.device.name = result.name;
+      toast("设备名已更新");
+      await refreshState();
+    } catch (error) {
+      toast(error.message || "保存失败", "error");
+    } finally {
+      setButtonBusy(button, false);
+    }
+  }
+
+  async function logoutRemote() {
+    if (!window.confirm("要断开这台设备对 AirShare 的访问吗？")) return;
+    try {
+      await api("/api/session/lock", { method: "POST" });
+    } catch { /* Cookie still expires with the server session. */ }
+    closeModal(false);
+    window.location.reload();
+  }
+
+  async function openDownloadFolder() {
+    try {
+      await api("/api/open-downloads", { method: "POST" });
+      toast("已在文件管理器中打开接收文件夹");
+    } catch (error) {
+      toast(error.message || "无法打开文件夹", "error");
+    }
+  }
+
+  // ------------------------------------------------------------------ add device
+  function openAddPeer() {
+    $("#peer-address").value = "";
+    hideFormError("add-peer-error");
+    openModal("add-peer");
+    window.setTimeout(() => $("#peer-address").focus(), 60);
+  }
+
+  async function submitAddPeer(event) {
+    event.preventDefault();
+    const input = $("#peer-address");
+    const address = input.value.trim();
+    if (!address) {
+      showFormError("add-peer-error", "请输入设备地址。");
+      input.focus();
+      return;
+    }
+    const button = $("#add-peer-submit");
+    setButtonBusy(button, true, "连接中…");
+    hideFormError("add-peer-error");
+    try {
+      const result = await api("/api/peers/add", { method: "POST", json: { address } });
+      if (result.peer && result.peer.id) S.selectedPeerId = result.peer.id;
+      closeModal(false);
+      toast("设备已加入附近列表");
+      await refreshState();
+    } catch (error) {
+      showFormError("add-peer-error", error.message || "无法连接这台设备");
+    } finally {
+      setButtonBusy(button, false);
+    }
+  }
+
+  async function refreshPeers() {
+    const button = $("#refresh-peers");
+    button.classList.add("spinning");
+    button.disabled = true;
+    try {
+      await api("/api/peers/refresh", { method: "POST" });
+      window.setTimeout(refreshState, 800);
+    } catch (error) {
+      toast(error.message || "刷新失败", "error");
+    } finally {
+      window.setTimeout(() => {
+        button.classList.remove("spinning");
+        button.disabled = false;
+      }, 900);
+    }
+  }
+
+  async function forgetPeer(peerId, peerName) {
+    try {
+      await api(`/api/peers/${encodeURIComponent(peerId)}`, { method: "DELETE" });
+      if (S.selectedPeerId === peerId) S.selectedPeerId = null;
+      toast(`已移除「${peerName}」`);
+      await refreshState();
+    } catch (error) {
+      toast(error.message || "移除失败", "error");
+    }
+  }
+
+  // ------------------------------------------------------------------ files
+  function addFiles(entries) {
+    if (hasLiveOutgoing() || S.sending) {
+      toast("有一项传输正在进行，完成后再选择下一批文件", "warn");
+      return;
+    }
+    const existing = new Set(S.files.map((item) => `${item.path}:${item.file.size}:${item.file.lastModified}`));
+    const incoming = [];
+    for (const entry of entries) {
+      if (!entry || !entry.file) continue;
+      const path = String(entry.path || entry.file.name || "file");
+      const key = `${path}:${entry.file.size}:${entry.file.lastModified}`;
+      if (existing.has(key)) continue;
+      existing.add(key);
+      incoming.push({ file: entry.file, path });
+    }
+    if (!incoming.length) {
+      toast("没有新的文件需要添加", "warn");
+      return;
+    }
+    const limit = Number(S.data && S.data.limits && S.data.limits.max_files) || 500;
+    const room = Math.max(0, limit - S.files.length);
+    if (room === 0) {
+      toast(`一次最多发送 ${limit} 个文件`, "warn");
+      return;
+    }
+    const toAdd = incoming.slice(0, room);
+    S.files = S.files.concat(toAdd);
+    if (toAdd.length < incoming.length) toast(`已加入前 ${limit} 个文件，超出部分未添加`, "warn");
+    renderSelection(true);
+  }
+
+  function removeFile(index) {
+    if (S.sending) return;
+    S.files.splice(index, 1);
+    renderSelection(true);
+  }
+
+  function clearFiles() {
+    if (S.sending) return;
+    S.files = [];
+    renderSelection(true);
+  }
+
+  async function entriesFromInput(fileList) {
+    return Array.from(fileList).map((file) => ({ file, path: file.webkitRelativePath || file.name }));
+  }
+
+  function readEntryFile(entry) {
+    return new Promise((resolve, reject) => {
+      entry.file(resolve, reject);
+    });
+  }
+
+  function readDirectoryBatch(reader) {
+    return new Promise((resolve, reject) => {
+      reader.readEntries(resolve, reject);
+    });
+  }
+
+  async function walkEntry(entry, parent, output, limit) {
+    if (!entry || output.length >= limit) return;
+    const path = parent ? `${parent}/${entry.name}` : entry.name;
+    if (entry.isFile) {
+      try {
+        const file = await readEntryFile(entry);
+        output.push({ file, path });
+      } catch { /* A vanished file should not stop the whole drop. */ }
+      return;
+    }
+    if (entry.isDirectory) {
+      const reader = entry.createReader();
+      while (output.length < limit) {
+        let batch;
+        try { batch = await readDirectoryBatch(reader); } catch { return; }
+        if (!batch.length) return;
+        for (const child of batch) {
+          if (output.length >= limit) return;
+          await walkEntry(child, path, output, limit);
+        }
+      }
+    }
+  }
+
+  async function entriesFromDrop(dataTransfer) {
+    const items = Array.from(dataTransfer.items || []);
+    const entryItems = items
+      .filter((item) => item.kind === "file" && typeof item.webkitGetAsEntry === "function")
+      .map((item) => item.webkitGetAsEntry())
+      .filter(Boolean);
+    const limit = Number(S.data && S.data.limits && S.data.limits.max_files) || 500;
+    if (entryItems.length) {
+      const output = [];
+      for (const entry of entryItems) {
+        if (output.length >= limit) break;
+        await walkEntry(entry, "", output, limit);
+      }
+      if (output.length) return output;
+    }
+    return Array.from(dataTransfer.files || []).map((file) => ({ file, path: file.name }));
+  }
+
+  // ------------------------------------------------------------------ sending
+  async function sendSelected() {
+    if (S.sending) return;
+    const peer = selectedPeer();
+    if (!peer) {
+      toast("先选择一台附近的设备", "warn");
+      return;
+    }
+    if (!S.files.length) {
+      toast("先选择要发送的文件", "warn");
+      return;
+    }
+    if (hasLiveOutgoing()) {
+      toast("上一项传输还没有结束", "warn");
+      return;
+    }
+    const files = S.files.slice();
+    const message = $("#message-input").value.trim().slice(0, 240);
+    const button = $("#send-btn");
+    S.sending = true;
+    setButtonBusy(button, true, "准备中…");
+    try {
+      const transfer = await api("/api/outbox", {
+        method: "POST",
+        json: {
+          peer_id: peer.id,
+          message,
+          files: files.map((entry) => ({
+            name: entry.file.name,
+            relative_path: entry.path,
+            size: entry.file.size,
+          })),
+        },
+      });
+      S.outgoingFiles.set(transfer.id, files);
+      S.files = [];
+      S.selectedPeerId = null;
+      $("#message-input").value = "";
+      S.filesFingerprint = "";
+      renderSelection(true);
+      toast(`已向「${peer.name}」发出接收请求`);
+      await refreshState();
+    } catch (error) {
+      toast(error.message || "发送请求失败", "error");
+    } finally {
+      S.sending = false;
+      setButtonBusy(button, false);
+      renderSelection(true);
+    }
+  }
+
+  function maybeAutoUpload() {
+    if (!S.data) return;
+    for (const item of S.data.outgoing || []) {
+      if (item.status !== "accepted") continue;
+      if (S.uploading.has(item.id) || S.uploadBlocked.has(item.id)) continue;
+      const entries = S.outgoingFiles.get(item.id);
+      if (!entries || !entries.length) continue;
+      S.uploading.add(item.id);
+      uploadTransfer(item, entries).catch(() => {}).finally(() => {
+        S.uploading.delete(item.id);
+        schedulePoll(350);
+      });
+    }
+  }
+
+  async function uploadTransfer(transfer, entries) {
+    const remaining = (transfer.files || [])
+      .filter((file) => file.status !== "done")
+      .sort((a, b) => a.index - b.index);
+    try {
+      for (const file of remaining) {
+        const entry = entries[file.index];
+        if (!entry) throw new Error("本地文件已不可用");
+        await uploadFile(transfer.id, file.index, entry.file);
+      }
+      await api(`/api/outbox/${encodeURIComponent(transfer.id)}/complete`, { method: "POST" }).catch(() => {});
+      S.outgoingFiles.delete(transfer.id);
+      S.uploadBlocked.delete(transfer.id);
+      await refreshState();
+      toast("文件已送出");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        showLogin("访问已过期，请重新输入访问码。");
+        return;
+      }
+      S.uploadBlocked.add(transfer.id);
+      toast(error.message || "文件发送中断", "error");
+      await refreshState();
+    }
+  }
+
+  function uploadFile(transferId, index, file) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", `/api/outbox/${encodeURIComponent(transferId)}/files/${Number(index)}`);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.setRequestHeader("X-AirShare-Request", "1");
+      xhr.responseType = "text";
+      xhr.timeout = 0;
+      xhr.onload = () => {
+        let data = null;
+        try { data = JSON.parse(xhr.responseText || "{}"); } catch { data = {}; }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data);
+        } else {
+          const message = (data && data.error) || `发送失败（HTTP ${xhr.status}）`;
+          reject(new ApiError(message, xhr.status, data));
+        }
+      };
+      xhr.onerror = () => reject(new Error("网络连接中断，文件没有送达"));
+      xhr.onabort = () => reject(new Error("发送已中止"));
+      xhr.ontimeout = () => reject(new Error("发送超时"));
+      xhr.send(file);
+    });
+  }
+
+  async function retryOutgoing(id) {
+    const transfer = (S.data && S.data.outgoing || []).find((item) => item.id === id);
+    S.uploadBlocked.delete(id);
+    try {
+      if (!transfer || transfer.status === "failed") {
+        await api(`/api/outbox/${encodeURIComponent(id)}/retry`, { method: "POST" });
+      }
+      toast("正在重新发送剩余文件");
+      await refreshState();
+    } catch (error) {
+      S.uploadBlocked.add(id);
+      toast(error.message || "无法重试", "error");
+    }
+  }
+
+  async function cancelOutgoing(id) {
+    try {
+      await api(`/api/outbox/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+      S.outgoingFiles.delete(id);
+      S.uploadBlocked.delete(id);
+      toast("已取消这次发送");
+      await refreshState();
+    } catch (error) {
+      toast(error.message || "取消失败", "error");
+    }
+  }
+
+  async function revealTransfer(id) {
+    try {
+      await api(`/api/transfers/${encodeURIComponent(id)}/reveal`, { method: "POST" });
+    } catch (error) {
+      toast(error.message || "无法打开文件夹", "error");
+    }
+  }
+
+  // ------------------------------------------------------------------ events
+  function bindEvents() {
+    $("#login-form").addEventListener("submit", submitLogin);
+    $("#login-code").addEventListener("input", (event) => {
+      const input = event.target;
+      input.value = input.value.replace(/\D/g, "").slice(0, 6);
+      hideFormError("login-error");
+    });
+
+    $("#invite-btn").addEventListener("click", openInvite);
+    $("#settings-btn").addEventListener("click", openSettings);
+    $("#account-btn")?.addEventListener("click", openSettings);
+    $("#refresh-peers").addEventListener("click", refreshPeers);
+    $("#add-peer-btn").addEventListener("click", openAddPeer);
+    $("#add-peer-form").addEventListener("submit", submitAddPeer);
+    $("#save-name").addEventListener("click", saveDeviceName);
+    $("#device-name-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") saveDeviceName();
+    });
+    $("#settings-invite").addEventListener("click", openInvite);
+    $("#settings-open-folder").addEventListener("click", openDownloadFolder);
+    $("#logout-remote").addEventListener("click", logoutRemote);
+
+    $("#pick-files").addEventListener("click", (event) => {
+      event.stopPropagation();
+      $("#file-input").click();
+    });
+    $("#pick-folder").addEventListener("click", (event) => {
+      event.stopPropagation();
+      $("#folder-input").click();
+    });
+    $("#file-input").addEventListener("change", async (event) => {
+      const entries = await entriesFromInput(event.target.files);
+      event.target.value = "";
+      addFiles(entries);
+    });
+    $("#folder-input").addEventListener("change", async (event) => {
+      const entries = await entriesFromInput(event.target.files);
+      event.target.value = "";
+      addFiles(entries);
+    });
+    $("#clear-files").addEventListener("click", clearFiles);
+    $("#send-btn").addEventListener("click", sendSelected);
+    $("#clear-target").addEventListener("click", () => {
+      S.selectedPeerId = null;
+      renderPeers();
+      renderSelection();
+    });
+    $("#message-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        if (!$("#send-btn").disabled) sendSelected();
+      }
+    });
+
+    const dropzone = $("#dropzone");
+    dropzone.addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      if (dropzone.classList.contains("disabled") || dropzone.classList.contains("busy")) return;
+      $("#file-input").click();
+    });
+    dropzone.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        if (!dropzone.classList.contains("disabled") && !dropzone.classList.contains("busy")) $("#file-input").click();
+      }
+    });
+    let dragDepth = 0;
+    dropzone.addEventListener("dragenter", (event) => {
+      event.preventDefault();
+      if (dropzone.classList.contains("disabled")) return;
+      dragDepth += 1;
+      dropzone.classList.add("dragging");
+    });
+    dropzone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    });
+    dropzone.addEventListener("dragleave", () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) dropzone.classList.remove("dragging");
+    });
+    dropzone.addEventListener("drop", async (event) => {
+      event.preventDefault();
+      dragDepth = 0;
+      dropzone.classList.remove("dragging");
+      if (dropzone.classList.contains("disabled")) return;
+      if (!event.dataTransfer) return;
+      const count = event.dataTransfer.items ? event.dataTransfer.items.length : event.dataTransfer.files.length;
+      if (!count) return;
+      const busy = $("#dropzone-busy");
+      busy.hidden = false;
+      dropzone.classList.add("busy");
+      try {
+        const entries = await entriesFromDrop(event.dataTransfer);
+        if (!entries.length) toast("这里没有可发送的文件", "warn");
+        else addFiles(entries);
+      } catch (error) {
+        toast("读取拖入的文件失败", "error");
+      } finally {
+        busy.hidden = true;
+        dropzone.classList.remove("busy");
+      }
+    });
+    window.addEventListener("dragover", (event) => {
+      if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes("Files")) event.preventDefault();
+    });
+    window.addEventListener("drop", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && target.closest("#dropzone")) return;
+      if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes("Files")) event.preventDefault();
+    });
+
+    $("#peer-list").addEventListener("click", handlePeerListClick);
+    $("#peer-list").addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const card = event.target.closest("[data-peer-id]");
+      if (!card) return;
+      if (event.target.closest("[data-action='forget-peer']")) return;
+      event.preventDefault();
+      selectPeer(card.dataset.peerId);
+    });
+    $("#activity-list").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-action]");
+      if (!button) return;
+      const action = button.dataset.action;
+      const id = button.dataset.id;
+      if (action === "review-request") {
+        const item = (S.data.incoming || []).find((entry) => entry.id === id);
+        if (item) openRequest(item);
+      } else if (action === "retry-outgoing") {
+        await retryOutgoing(id);
+      } else if (action === "cancel-outgoing") {
+        await cancelOutgoing(id);
+      }
+    });
+    $("#history-list").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-history-action='reveal']");
+      if (!button) return;
+      await revealTransfer(button.dataset.id);
+    });
+    $("#toggle-history").addEventListener("click", () => {
+      S.historyExpanded = !S.historyExpanded;
+      renderHistory(true);
+    });
+
+    $("#request-accept").addEventListener("click", () => respondRequest(true));
+    $("#request-decline").addEventListener("click", () => respondRequest(false));
+    $("#address-select").addEventListener("change", (event) => {
+      S.inviteIndex = Number(event.target.value) || 0;
+      applyInviteUrl();
+    });
+    $("#copy-join").addEventListener("click", copyJoinLink);
+
+    $$("[data-close-modal]").forEach((node) => node.addEventListener("click", () => closeModal(true)));
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && S.modalOpen) {
+        event.preventDefault();
+        closeModal(true);
+      }
+      if (event.key === "Tab" && S.modalOpen) trapFocus(event);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !S.sessionPaused) {
+        clearPollTimer();
+        refreshState();
+      }
+    });
+    window.addEventListener("beforeunload", (event) => {
+      const waitingToSend = activeOutgoing().some((item) => S.outgoingFiles.has(item.id));
+      if (S.uploading.size || waitingToSend) {
+        event.preventDefault();
+        event.returnValue = "文件还没有发送完成，离开会中断这次传输。";
+      }
+    });
+  }
+
+  function handlePeerListClick(event) {
+    const forget = event.target.closest("[data-action='forget-peer']");
+    if (forget) {
+      event.stopPropagation();
+      const card = forget.closest("[data-peer-id]");
+      if (!card) return;
+      const peer = (S.data.peers || []).find((item) => item.id === card.dataset.peerId);
+      forgetPeer(card.dataset.peerId, peer ? peer.name : "这台设备");
+      return;
+    }
+    const card = event.target.closest("[data-peer-id]");
+    if (!card) return;
+    selectPeer(card.dataset.peerId);
+  }
+
+  function selectPeer(id) {
+    const peer = (S.data.peers || []).find((item) => item.id === id);
+    if (!peer || !peer.online) {
+      toast("这台设备当前不可用", "warn");
+      return;
+    }
+    S.selectedPeerId = id;
+    renderPeers();
+    renderSelection();
+    if (isSmallScreen() && S.files.length) {
+      $("#dropzone").scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function trapFocus(event) {
+    const modal = $(`#${S.modalOpen}-modal`);
+    if (!modal) return;
+    const focusable = $$(
+      'a[href], button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), select:not([disabled]), textarea, [tabindex]:not([tabindex="-1"])',
+      modal
+    ).filter((node) => node.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === modal)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  // Native shells use this to pull state immediately after bringing a hidden
+  // window forward (for example when an incoming offer needs confirmation).
+  window.__airshareRefresh = refreshState;
+
+  // ------------------------------------------------------------------ go
+  init();
+})();

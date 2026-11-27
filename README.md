@@ -1,0 +1,106 @@
+# AirShare
+
+> 把文件，轻轻送过去。
+
+AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端安装一次后作为后台服务常驻，手机/平板通过浏览器或未来的原生客户端加入；文件只在本地网络流动。
+
+这是 AirShare 的 monorepo，按目标平台拆分项目目录。当前 **macOS 和 Windows 已实现**，Linux / Android / iOS / TV 先提供需求与技术方案，暂不写实现。
+
+![AirShare macOS 原生 App](docs/macos-app.png)
+
+## 平台状态
+
+| 平台 | 目录 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| macOS | [`mac/`](mac/README.md) | ✅ 已实现 | Swift/AppKit + WKWebView；用户级 launchd 服务；菜单栏；接收提醒 |
+| Windows | [`win/`](win/README.md) | ✅ 已实现（交叉构建，待真实 Windows 验收） | 原生 C SCM 服务 + .NET WinForms/WebView2 托盘；NSIS 安装器 |
+| Linux | [`linux/`](linux/REQUIREMENTS.md) | 📝 需求就绪，未实现 | GTK/WebKitGTK + systemd user service；deb/rpm/AppImage/Flatpak 待定 |
+| Android | [`android/`](android/REQUIREMENTS.md) | 📝 需求就绪，未实现 | Kotlin/Compose 独立节点；前台服务；SAF；通知确认 |
+| iOS | [`ios/`](ios/REQUIREMENTS.md) | 📝 需求就绪，未实现 | SwiftUI 独立节点；受 iOS 后台限制，接收需要前台/短时后台 |
+| TV | [`tv/`](tv/REQUIREMENTS.md) | 📝 需求就绪，未实现 | Android TV + Apple tvOS 两个目标，遥控器/十英尺 UI |
+
+## 已实现能力
+
+- **自动发现**：UDP 组播 + 子网广播，同一 Wi-Fi、热点、蓝牙 PAN 均可；支持手动添加地址。
+- **接收确认**：接收方必须明确点“接收文件”；拒绝、过期、取消都有状态。
+- **目录结构**：文件夹按相对路径落盘，不覆盖已有文件；隐藏文件重命名。
+- **接收提醒**：窗口隐藏时也会带回窗口并弹出确认；macOS 还发系统通知，Windows 托盘响铃/弹提醒。
+- **后台常驻**：macOS 用户级 launchd；Windows 真正 SCM 服务（LocalSystem，开机启动、失败恢复）。
+- **自包含**：macOS App 内置 Python；Windows 安装器内置 Python/.NET；目标机器不需要安装 Python。
+- **手机加入**：桌面端生成二维码/访问码，手机浏览器无需安装即可收发；本地 UI 无外部资源。
+
+## 仓库结构
+
+```text
+mac/                 macOS 原生 App、launchd 服务管理、构建脚本
+win/                 Windows 原生服务、WinForms 托盘、WebView2、NSIS 安装器
+linux/               Linux 需求与未来实现目录
+android/             Android 需求与未来实现目录
+ios/                 iOS 需求与未来实现目录
+tv/                  TV 需求与未来实现目录（Android TV / tvOS）
+shared/              Python 核心、HTTP/发现协议、Web UI、测试
+docs/                设计、服务、蓝牙说明与截图
+licenses/            Python / PyInstaller / .NET / WebView2 等许可证
+dist/                本地构建产物（.gitignore，不提交）
+```
+
+`shared/` 不是独立的“桌面端”；它提供协议、发现、传输状态机、HTTP API 和响应式 Web UI。macOS/Windows 分别提供原生外壳与系统服务；Linux/移动端未来各自实现原生客户端或外壳，但共用协议。
+
+## 快速开发
+
+```bash
+cd shared
+python3 -m airshare                 # 前台运行，打开浏览器
+python3 -m airshare --no-browser    # 仅服务
+python3 -m unittest discover -s tests -v
+```
+
+## 构建
+
+### macOS
+
+```bash
+/usr/bin/python3 -m venv .venv-build
+.venv-build/bin/pip install pyinstaller
+PYTHON="$PWD/.venv-build/bin/python3" ./mac/scripts/build-app.sh --rebuild-backend
+# => dist/AirShare.app, dist/AirShare-0.2.0.dmg
+```
+
+要求 macOS 12+ Apple Silicon、Xcode command line tools。构建脚本检测到 `Developer ID Application` 证书时会签名；当前产物**尚未 notarize**。详见 [`mac/REQUIREMENTS.md`](mac/REQUIREMENTS.md)。
+
+### Windows
+
+```bash
+DOTNET=/path/to/dotnet ./win/scripts/build-installer.sh
+# => dist/AirShare-0.2.0-Windows-Setup.exe
+```
+
+构建机需要 .NET 8 SDK、MinGW-w64、NSIS；目标机器不需要 Python/.NET/命令行。安装器需要管理员权限注册服务。详见 [`win/REQUIREMENTS.md`](win/REQUIREMENTS.md)。
+
+> 仓库不提交 `dist/` 中的二进制安装包。构建产物、SHA256 和 Release 附件在本地生成；发布时上传到 Gitee Releases。
+
+仓库地址：[gitee.com/david0506/airshare](https://gitee.com/david0506/airshare)。
+
+## 文档
+
+- [后台服务与系统集成](docs/SERVICE.md)
+- [架构与协议设计](docs/DESIGN.md)
+- [蓝牙、热点与 Wi-Fi](docs/BLUETOOTH.md)
+- [第三方许可证](THIRD_PARTY_NOTICES.md)
+
+## 安全边界
+
+AirShare 面向**可信局域网**：无云盘中转、无账号、无遥测；当前**没有传输层加密**，文件与 UI 都是明文 HTTP。请只在家庭、个人热点或可信办公网络使用，不要把 47824 端口暴露到公网。
+
+## 限制
+
+- 当前没有断点续传；单次最多 500 个文件；仅 IPv4。
+- 手机浏览器是运行中桌面服务的客户端；手机到手机直连需要等 Android/iOS 原生客户端。
+- Windows 包是在 macOS 上交叉构建的，尚未在真实 Windows 上做完整验收；首次部署请先测试服务、防火墙、WebView2、托盘提醒。
+- macOS 已用 Developer ID 签名，但未 notarize；Windows 没有商业代码签名证书，SmartScreen 可能提示“未知发布者”。
+
+## 许可
+
+MIT License。第三方组件许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+AirShare 与 Apple AirDrop、Google Quick Share、Microsoft Nearby Sharing 无关联。

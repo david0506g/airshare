@@ -1,0 +1,969 @@
+import AppKit
+import WebKit
+import Foundation
+import Darwin
+import UserNotifications
+
+// MARK: - Constants
+
+private let backendLabel = "com.airshare.backend"
+private let appName = "AirShare"
+
+// MARK: - Small process helper
+
+private struct CommandResult {
+    let status: Int32
+    let output: String
+    let launchError: String?
+}
+
+private func runCommand(_ executable: String, _ arguments: [String]) -> CommandResult {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = pipe
+    do {
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let output = String(data: data, encoding: .utf8) ?? ""
+        return CommandResult(status: process.terminationStatus, output: output, launchError: nil)
+    } catch {
+        return CommandResult(status: -1, output: "", launchError: error.localizedDescription)
+    }
+}
+
+// MARK: - ServiceManager
+
+enum ServiceInstallError: LocalizedError {
+    case missingBackend
+    case missingBuildToken
+    case launchctl(String)
+    case fileSystem(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingBackend:
+            return "应用内缺少 AirShare 后台程序。请重新安装 AirShare。"
+        case .missingBuildToken:
+            return "应用内缺少后台版本标记。请重新安装 AirShare。"
+        case .launchctl(let message):
+            return "无法启动后台服务：\(message)"
+        case .fileSystem(let message):
+            return "无法准备后台服务文件：\(message)"
+        }
+    }
+}
+
+final class ServiceManager {
+    let fileManager = FileManager.default
+    let home: URL
+    let supportDir: URL
+    let backendDir: URL
+    let logsDir: URL
+    let downloadsDir: URL
+    let launchAgentPath: URL
+    let runtimePath: URL
+    let backendTokenPath: URL
+    let uid: uid_t
+
+    private let label = backendLabel
+    private let launchctlPath = "/bin/launchctl"
+
+    init() {
+        uid = getuid()
+        home = FileManager.default.homeDirectoryForCurrentUser
+        supportDir = home.appendingPathComponent("Library/Application Support/AirShare", isDirectory: true)
+        backendDir = supportDir.appendingPathComponent("backend", isDirectory: true)
+        logsDir = home.appendingPathComponent("Library/Logs/AirShare", isDirectory: true)
+        downloadsDir = home.appendingPathComponent("Downloads/AirShare", isDirectory: true)
+        launchAgentPath = home
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+            .appendingPathComponent("\(backendLabel).plist", isDirectory: false)
+        runtimePath = supportDir.appendingPathComponent("runtime.json", isDirectory: false)
+        backendTokenPath = supportDir.appendingPathComponent("backend-build.txt", isDirectory: false)
+    }
+
+    var installedBackend: URL { backendDir.appendingPathComponent("AirShareBackend", isDirectory: false) }
+
+    var launchDomain: String { "gui/\(uid)" }
+    var serviceTarget: String { "\(launchDomain)/\(label)" }
+
+    private func bundleBackendDirectory() throws -> URL {
+        guard let resources = Bundle.main.resourceURL else {
+            throw ServiceInstallError.missingBackend
+        }
+        let source = resources.appendingPathComponent("backend", isDirectory: true)
+        guard fileManager.fileExists(atPath: source.appendingPathComponent("AirShareBackend").path) else {
+            throw ServiceInstallError.missingBackend
+        }
+        return source
+    }
+
+    private func bundleBuildToken() throws -> String {
+        guard let resources = Bundle.main.resourceURL else {
+            throw ServiceInstallError.missingBuildToken
+        }
+        let path = resources.appendingPathComponent("backend-build.txt", isDirectory: false)
+        guard let text = try? String(contentsOf: path, encoding: .utf8) else {
+            throw ServiceInstallError.missingBuildToken
+        }
+        let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.isEmpty { throw ServiceInstallError.missingBuildToken }
+        return token
+    }
+
+    private func prepareDirectories() throws {
+        for directory in [supportDir, logsDir, downloadsDir, launchAgentPath.deletingLastPathComponent()] {
+            do {
+                try fileManager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
+            } catch {
+                throw ServiceInstallError.fileSystem(error.localizedDescription)
+            }
+        }
+    }
+
+    private func launchAgentData() throws -> Data {
+        let plist: [String: Any] = [
+            "Label": label,
+            "ProgramArguments": [
+                installedBackend.path,
+                "--no-browser",
+                "--notify-desktop",
+                "--home", supportDir.path,
+                "--downloads", downloadsDir.path,
+            ],
+            "EnvironmentVariables": [
+                "AIRSHARE_SERVICE": "1",
+                "PYTHONUNBUFFERED": "1",
+            ],
+            "WorkingDirectory": backendDir.path,
+            "RunAtLoad": true,
+            "KeepAlive": true,
+            "LimitLoadToSessionType": "Aqua",
+            "ProcessType": "Interactive",
+            "ThrottleInterval": 5,
+            "StandardOutPath": logsDir.appendingPathComponent("backend.log").path,
+            "StandardErrorPath": logsDir.appendingPathComponent("backend-error.log").path,
+        ]
+        return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+    }
+
+    private func isLoaded() -> Bool {
+        runCommand(launchctlPath, ["print", serviceTarget]).status == 0
+    }
+
+    @discardableResult
+    private func bootout() -> Bool {
+        let result = runCommand(launchctlPath, ["bootout", serviceTarget])
+        return result.status == 0
+    }
+
+    @discardableResult
+    private func waitUntilUnloaded(timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if !isLoaded() { return true }
+            Thread.sleep(forTimeInterval: 0.12)
+        }
+        return !isLoaded()
+    }
+
+    private func bootstrapWithRetry() throws {
+        var lastOutput = ""
+        for _ in 0..<24 {
+            if isLoaded() { return }
+            let result = runCommand(launchctlPath, ["bootstrap", launchDomain, launchAgentPath.path])
+            if result.status == 0 {
+                // launchd can briefly report the job before it finishes registration.
+                if waitUntilLoaded(timeout: 2.0) { return }
+                lastOutput = "launchd 注册超时"
+            } else {
+                lastOutput = result.launchError ?? result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                if isLoaded() { return }
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        if isLoaded() { return }
+        throw ServiceInstallError.launchctl(lastOutput.isEmpty ? "launchctl bootstrap failed" : lastOutput)
+    }
+
+    @discardableResult
+    private func waitUntilLoaded(timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if isLoaded() { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return isLoaded()
+    }
+
+    /// Synchronize the helper application and make sure its launchd job is loaded.
+    @discardableResult
+    func installAndStart() throws -> URL {
+        let token = try bundleBuildToken()
+        _ = try bundleBackendDirectory()
+        try prepareDirectories()
+
+        let installedToken = (try? String(contentsOf: backendTokenPath, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let backendMissing = !fileManager.isExecutableFile(atPath: installedBackend.path)
+        let needsBackendSync = backendMissing || installedToken != token
+
+        let desiredPlist = try launchAgentData()
+        let existingPlist = try? Data(contentsOf: launchAgentPath)
+        let needsPlist = existingPlist != desiredPlist
+
+        let wasLoaded = isLoaded()
+        let needsRefresh = needsBackendSync || needsPlist
+        if needsRefresh && wasLoaded {
+            _ = bootout()
+            if !waitUntilUnloaded(timeout: 4.0) {
+                // launchd occasionally needs a second request while a previous
+                // job is still winding down; never leave the old process alive.
+                _ = bootout()
+                if !waitUntilUnloaded(timeout: 3.0) {
+                    throw ServiceInstallError.launchctl("旧的 AirShare 后台服务无法停止，请重启电脑后再试。")
+                }
+            }
+        }
+
+        if needsBackendSync {
+            if fileManager.fileExists(atPath: backendDir.path) {
+                do {
+                    try fileManager.removeItem(at: backendDir)
+                } catch {
+                    throw ServiceInstallError.fileSystem(error.localizedDescription)
+                }
+            }
+            do {
+                try fileManager.copyItem(at: try bundleBackendDirectory(), to: backendDir)
+                try token.write(to: backendTokenPath, atomically: true, encoding: .utf8)
+            } catch let error as ServiceInstallError {
+                throw error
+            } catch {
+                throw ServiceInstallError.fileSystem(error.localizedDescription)
+            }
+        }
+
+        if needsPlist {
+            do {
+                try desiredPlist.write(to: launchAgentPath, options: .atomic)
+            } catch {
+                throw ServiceInstallError.fileSystem(error.localizedDescription)
+            }
+        }
+
+        if needsRefresh || !wasLoaded {
+            try bootstrapWithRetry()
+        }
+
+        if !isLoaded() {
+            throw ServiceInstallError.launchctl("后台服务未能载入 launchd")
+        }
+        return currentBaseURL()
+    }
+
+    func restartService() throws {
+        _ = try installAndStart()
+        let result = runCommand(launchctlPath, ["kickstart", "-k", serviceTarget])
+        if result.status != 0 && !isLoaded() {
+            try bootstrapWithRetry()
+        }
+    }
+
+    func uninstallService() {
+        if isLoaded() { _ = bootout() }
+        try? fileManager.removeItem(at: launchAgentPath)
+        try? fileManager.removeItem(at: runtimePath)
+        try? fileManager.removeItem(at: backendTokenPath)
+        try? fileManager.removeItem(at: backendDir)
+    }
+
+    func currentBaseURL() -> URL {
+        if let data = try? Data(contentsOf: runtimePath),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let rawPort = object["port"] as? NSNumber {
+            let port = rawPort.intValue
+            if port > 0, let url = URL(string: "http://127.0.0.1:\(port)/") {
+                return url
+            }
+        }
+        return URL(string: "http://127.0.0.1:47824/")!
+    }
+
+    var isServiceLoaded: Bool { isLoaded() }
+}
+
+// MARK: - AppDelegate
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
+    private let manager = ServiceManager()
+    private var window: NSWindow!
+    private var webView: WKWebView!
+    private var statusItem: NSStatusItem!
+    private var statusLabel: NSMenuItem!
+    private var serviceStatusLabel: NSMenuItem!
+    private var pollGeneration = 0
+    private var loadedURLString: String?
+    private var installInProgress = true
+    private var incomingTimer: Timer?
+    private var incomingPollInFlight = false
+    private var alertedIncoming = Set<String>()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let notificationCenter = UNUserNotificationCenter.current()
+        notificationCenter.delegate = self
+        notificationCenter.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        buildMainMenu()
+        buildStatusItem()
+        buildWindow()
+        loadLoadingPage(message: "正在准备 AirShare 后台服务…")
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let result: Result<URL, Error> = Result { try self.manager.installAndStart() }
+            DispatchQueue.main.async {
+                self.installInProgress = false
+                switch result {
+                case .success:
+                    self.startPollingForBackend()
+                case .failure(let error):
+                    self.showInstallFailure(error)
+                }
+            }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { showMainWindow(nil) }
+        return true
+    }
+
+    // MARK: Window
+
+    private func buildWindow() {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        // The native window is the working surface, not a marketing page.
+        // Inject the shell class before the document starts so there is no flash.
+        let controller = WKUserContentController()
+        let shellScript = """
+        (function () {
+          function applyNativeShell() {
+            try {
+              if (document.documentElement) {
+                document.documentElement.classList.add('native-shell');
+              }
+            } catch (_) {}
+          }
+          applyNativeShell();
+          document.addEventListener('DOMContentLoaded', applyNativeShell);
+        })();
+        """
+        controller.addUserScript(WKUserScript(
+            source: shellScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        configuration.userContentController = controller
+        let initialFrame = NSRect(x: 0, y: 0, width: 1180, height: 820)
+        window = NSWindow(
+            contentRect: initialFrame,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = appName
+        window.minSize = NSSize(width: 920, height: 640)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.setFrameAutosaveName("AirShareMainWindow")
+        window.center()
+
+        webView = WKWebView(frame: window.contentView?.bounds ?? initialFrame, configuration: configuration)
+        webView.autoresizingMask = [.width, .height]
+        webView.navigationDelegate = self
+        window.contentView = webView
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func showMainWindow(_ sender: Any?) {
+        if window == nil { buildWindow() }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(sender)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func loadLoadingPage(message: String) {
+        let html = """
+        <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+        <style>
+          html,body { margin:0; height:100%; background:#f4f0e6; color:#152a24;
+            font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; }
+          body { display:grid; place-items:center; }
+          .box { text-align:center; max-width:400px; padding:30px; }
+          .spinner { width:32px;height:32px;border:3px solid rgba(21,42,36,.15);
+            border-top-color:#e56540;border-radius:50%;margin:0 auto 20px;
+            animation:spin 1s linear infinite; }
+          h1 { font-family:"Iowan Old Style","Songti SC",serif; font-weight:500;
+            font-size:32px; letter-spacing:-.03em; margin:0 0 8px; }
+          p { color:#687970; font-size:13px; line-height:1.7; margin:0; }
+          @keyframes spin { to { transform:rotate(360deg); } }
+        </style></head><body><div class="box"><div class="spinner"></div>
+        <h1>AirShare</h1><p>\(message)</p></div></body></html>
+        """
+        webView.loadHTMLString(html, baseURL: nil)
+    }
+
+    private func loadErrorPage(_ message: String) {
+        let escaped = message
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        let html = """
+        <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+        <style>
+          html,body { margin:0; height:100%; background:#f4f0e6; color:#152a24;
+            font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; }
+          body { display:grid; place-items:center; }
+          .box { max-width:460px; padding:34px; text-align:center; }
+          h1 { font-family:"Iowan Old Style","Songti SC",serif; font-weight:500;
+            font-size:30px; letter-spacing:-.03em; margin:0 0 12px; }
+          p { color:#687970; font-size:13px; line-height:1.75; margin:0; }
+          code { display:block; margin-top:16px; padding:10px 12px; background:#ece6da;
+            border-radius:8px; color:#566960; font-size:11px; word-break:break-all; }
+        </style></head><body><div class="box"><h1>后台服务没有启动</h1>
+        <p>\(escaped)</p>
+        <p style="margin-top:16px">请点应用菜单中的“重新启动后台服务”，或查看日志。</p>
+        <code>\(manager.logsDir.path)</code>
+        </div></body></html>
+        """
+        webView.loadHTMLString(html, baseURL: nil)
+    }
+
+
+    // MARK: Incoming request alerts
+
+    private func startIncomingWatch() {
+        guard incomingTimer == nil else { return }
+        let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.checkIncoming()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        incomingTimer = timer
+        checkIncoming()
+    }
+
+    private func checkIncoming() {
+        guard !incomingPollInFlight else { return }
+        let base = manager.currentBaseURL()
+        guard let probe = URL(string: "api/state", relativeTo: base) else { return }
+        incomingPollInFlight = true
+        var request = URLRequest(url: probe)
+        request.timeoutInterval = 1.5
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            guard let self else { return }
+            var fresh: [[String: Any]] = []
+            var pendingIDs = Set<String>()
+            if (response as? HTTPURLResponse)?.statusCode == 200, let data,
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let incoming = object["incoming"] as? [[String: Any]] {
+                for item in incoming {
+                    guard (item["status"] as? String) == "pending",
+                          let id = item["id"] as? String, !id.isEmpty else { continue }
+                    pendingIDs.insert(id)
+                    if !self.alertedIncoming.contains(id) {
+                        fresh.append(item)
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                self.incomingPollInFlight = false
+                guard !fresh.isEmpty else { return }
+                self.alertedIncoming.formUnion(pendingIDs)
+                self.presentIncoming(fresh[0])
+            }
+        }.resume()
+    }
+
+    private func presentIncoming(_ transfer: [String: Any]) {
+        let peer = (transfer["peer_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let peerName = (peer?.isEmpty == false) ? peer! : "附近的设备"
+        let fileCount = transfer["file_count"] as? Int ?? (transfer["files"] as? [[String: Any]])?.count ?? 0
+        let totalSize = transfer["total_size"] as? Int64 ?? Int64(transfer["total_size"] as? Int ?? 0)
+        let message = (transfer["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var body = "\(fileCount) 个文件 · \(formatBytes(totalSize))"
+        if !message.isEmpty {
+            body += " · " + String(message.prefix(60))
+        }
+
+        if !NSApp.isActive || !window.isVisible {
+            showMainWindow(nil)
+            NSApp.requestUserAttention(.criticalRequest)
+        }
+        if let transferId = transfer["id"] as? String {
+            deliverIncomingNotification(id: transferId, peerName: peerName, body: body)
+        }
+        NSSound(named: NSSound.Name("Glass"))?.play()
+        webView.evaluateJavaScript(
+            "window.__airshareRefresh && window.__airshareRefresh();",
+            completionHandler: nil
+        )
+    }
+
+    private func deliverIncomingNotification(id: String, peerName: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "\(peerName) 想给你发送文件"
+        content.body = body + "。点击打开 AirShare 确认接收。"
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "incoming-\(id)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    }
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "0 B" }
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var value = Double(bytes)
+        var unit = 0
+        while value >= 1024 && unit < units.count - 1 {
+            value /= 1024
+            unit += 1
+        }
+        if unit == 0 { return "\(Int(value)) B" }
+        return String(format: "%.1f %@", value, units[unit])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        DispatchQueue.main.async { [weak self] in
+            self?.showMainWindow(nil)
+        }
+        completionHandler()
+    }
+
+    // MARK: Service readiness
+
+    private func startPollingForBackend(attempt: Int = 0) {
+        pollGeneration += 1
+        let generation = pollGeneration
+        pollForBackend(generation: generation, attempt: attempt)
+    }
+
+    private func pollForBackend(generation: Int, attempt: Int) {
+        guard generation == pollGeneration else { return }
+        let base = manager.currentBaseURL()
+        guard let probe = URL(string: "api/public/info", relativeTo: base) else {
+            retryPoll(generation: generation, attempt: attempt)
+            return
+        }
+        var request = URLRequest(url: probe)
+        request.timeoutInterval = 1.0
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            guard let self else { return }
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200 && data != nil
+            DispatchQueue.main.async {
+                guard generation == self.pollGeneration else { return }
+                if ok {
+                    self.openBackendUI(base: base)
+                } else {
+                    self.retryPoll(generation: generation, attempt: attempt)
+                }
+            }
+        }
+        task.resume()
+    }
+
+    private func retryPoll(generation: Int, attempt: Int) {
+        guard generation == pollGeneration else { return }
+        if attempt >= 120 {
+            loadErrorPage("后台进程没有在 30 秒内响应。")
+            updateServiceLabels(running: false)
+            showAlert(
+                title: "AirShare 后台服务未响应",
+                message: "后台服务已经安装，但暂时没有响应。可以查看日志，或在菜单中重新启动服务。",
+                buttons: ["好", "打开日志"],
+                actions: [nil, { [weak self] in self?.openLogs(nil) }]
+            )
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.pollForBackend(generation: generation, attempt: attempt + 1)
+        }
+    }
+
+    private func nativeAppURL(from base: URL) -> URL {
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "app", value: "1")]
+        return components?.url ?? base
+    }
+
+    private func applyNativeShell() {
+        webView.evaluateJavaScript(
+            "document.documentElement.classList.add('native-shell');",
+            completionHandler: nil
+        )
+    }
+
+    private func openBackendUI(base: URL) {
+        let appURL = nativeAppURL(from: base)
+        let target = appURL.absoluteString
+        if loadedURLString != target {
+            loadedURLString = target
+            webView.load(URLRequest(url: appURL))
+        } else {
+            applyNativeShell()
+        }
+        window.title = appName
+        updateServiceLabels(running: true)
+        startIncomingWatch()
+    }
+
+    private func restartWebViewAfterServiceRestart() {
+        loadedURLString = nil
+        loadLoadingPage(message: "正在重新启动后台服务…")
+        startPollingForBackend()
+    }
+
+    private func updateServiceLabels(running: Bool) {
+        statusLabel?.title = running ? "后台服务运行中" : "后台服务未就绪"
+        serviceStatusLabel?.title = running ? "状态：运行中" : "状态：未响应"
+        statusItem?.button?.toolTip = running ? "AirShare · 后台服务运行中" : "AirShare · 服务未就绪"
+    }
+
+    // MARK: Install errors
+
+    private func showInstallFailure(_ error: Error) {
+        loadErrorPage(error.localizedDescription)
+        updateServiceLabels(running: false)
+        showAlert(
+            title: "无法安装 AirShare 后台服务",
+            message: error.localizedDescription,
+            buttons: ["好", "打开日志"],
+            actions: [nil, { [weak self] in self?.openLogs(nil) }]
+        )
+    }
+
+    private func showAlert(title: String, message: String, buttons: [String], actions: [(() -> Void)?]) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        for title in buttons { alert.addButton(withTitle: title) }
+        let response = alert.runModal()
+        let index = max(0, min(buttons.count - 1, Int(response.rawValue) - 1000))
+        if index < actions.count, let action = actions[index] {
+            action()
+        }
+    }
+
+    // MARK: Menu bar
+
+    private func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = statusItem.button {
+            if let image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "AirShare") {
+                image.isTemplate = true
+                button.image = image
+            } else {
+                button.title = "A"
+            }
+            button.toolTip = "AirShare · 后台服务运行中"
+        }
+
+        let menu = NSMenu()
+        menu.delegate = self
+
+        let openItem = NSMenuItem(title: "打开 AirShare", action: #selector(showMainWindow(_:)), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+
+        serviceStatusLabel = NSMenuItem(title: "状态：检查中…", action: nil, keyEquivalent: "")
+        serviceStatusLabel.isEnabled = false
+        menu.addItem(serviceStatusLabel)
+        menu.addItem(.separator())
+
+        let downloadsItem = NSMenuItem(title: "打开接收文件夹", action: #selector(openDownloads(_:)), keyEquivalent: "")
+        downloadsItem.target = self
+        menu.addItem(downloadsItem)
+
+        let logsItem = NSMenuItem(title: "查看后台日志", action: #selector(openLogs(_:)), keyEquivalent: "")
+        logsItem.target = self
+        menu.addItem(logsItem)
+        menu.addItem(.separator())
+
+        let restartItem = NSMenuItem(title: "重新启动后台服务", action: #selector(restartService(_:)), keyEquivalent: "")
+        restartItem.target = self
+        menu.addItem(restartItem)
+
+        let uninstallItem = NSMenuItem(title: "卸载后台服务…", action: #selector(uninstallService(_:)), keyEquivalent: "")
+        uninstallItem.target = self
+        menu.addItem(uninstallItem)
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "退出 AirShare", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quitItem.target = NSApp
+        menu.addItem(quitItem)
+
+        statusItem.menu = menu
+        statusLabel = serviceStatusLabel
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        if let item = menu.items.first(where: { $0.action == #selector(showMainWindow(_:)) }) {
+            item.isEnabled = true
+        }
+        let loaded = manager.isServiceLoaded
+        updateServiceLabels(running: loaded)
+    }
+
+    // MARK: Main menu
+
+    private func buildMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu(title: appName)
+        appMenuItem.submenu = appMenu
+
+        let about = NSMenuItem(title: "关于 AirShare", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        about.target = NSApp
+        appMenu.addItem(about)
+        appMenu.addItem(.separator())
+
+        let hide = NSMenuItem(title: "隐藏 AirShare", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        hide.target = NSApp
+        appMenu.addItem(hide)
+        let hideOthers = NSMenuItem(title: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        hideOthers.target = NSApp
+        appMenu.addItem(hideOthers)
+        let showAll = NSMenuItem(title: "显示全部", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        showAll.target = NSApp
+        appMenu.addItem(showAll)
+        appMenu.addItem(.separator())
+
+        let quit = NSMenuItem(title: "退出 AirShare", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.target = NSApp
+        appMenu.addItem(quit)
+
+        let airShareMenuItem = NSMenuItem()
+        mainMenu.addItem(airShareMenuItem)
+        let airShareMenu = NSMenu(title: "服务")
+        airShareMenuItem.submenu = airShareMenu
+
+        let show = NSMenuItem(title: "打开 AirShare 主窗口", action: #selector(showMainWindow(_:)), keyEquivalent: "0")
+        show.target = self
+        airShareMenu.addItem(show)
+        let downloads = NSMenuItem(title: "打开接收文件夹", action: #selector(openDownloads(_:)), keyEquivalent: "")
+        downloads.target = self
+        airShareMenu.addItem(downloads)
+        let logs = NSMenuItem(title: "查看后台日志", action: #selector(openLogs(_:)), keyEquivalent: "")
+        logs.target = self
+        airShareMenu.addItem(logs)
+        airShareMenu.addItem(.separator())
+        let restart = NSMenuItem(title: "重新启动后台服务", action: #selector(restartService(_:)), keyEquivalent: "")
+        restart.target = self
+        airShareMenu.addItem(restart)
+        let uninstall = NSMenuItem(title: "卸载后台服务…", action: #selector(uninstallService(_:)), keyEquivalent: "")
+        uninstall.target = self
+        airShareMenu.addItem(uninstall)
+
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "编辑")
+        editMenuItem.submenu = editMenu
+        let undo = NSMenuItem(title: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(undo)
+        let redo = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(redo)
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(title: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+
+        let viewMenuItem = NSMenuItem()
+        mainMenu.addItem(viewMenuItem)
+        let viewMenu = NSMenu(title: "显示")
+        viewMenuItem.submenu = viewMenu
+        let reload = NSMenuItem(title: "重新载入页面", action: #selector(reloadPage(_:)), keyEquivalent: "r")
+        reload.target = self
+        viewMenu.addItem(reload)
+
+        let windowMenuItem = NSMenuItem()
+        mainMenu.addItem(windowMenuItem)
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenuItem.submenu = windowMenu
+        let minimize = NSMenuItem(title: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        minimize.target = nil
+        windowMenu.addItem(minimize)
+        let close = NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        close.target = nil
+        windowMenu.addItem(close)
+        NSApp.windowsMenu = windowMenu
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    // MARK: Menu actions
+
+    @objc private func reloadPage(_ sender: Any?) {
+        if loadedURLString == nil {
+            restartWebViewAfterServiceRestart()
+        } else {
+            webView.reload()
+        }
+    }
+
+    @objc private func openDownloads(_ sender: Any?) {
+        do {
+            try FileManager.default.createDirectory(at: manager.downloadsDir, withIntermediateDirectories: true)
+        } catch {
+            // The folder can still be opened if it already exists.
+        }
+        NSWorkspace.shared.open(manager.downloadsDir)
+    }
+
+    @objc private func openLogs(_ sender: Any?) {
+        NSWorkspace.shared.open(manager.logsDir)
+    }
+
+    @objc private func restartService(_ sender: Any?) {
+        loadLoadingPage(message: "正在重新启动后台服务…")
+        updateServiceLabels(running: false)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let result: Result<Void, Error> = Result { try self.manager.restartService() }
+            DispatchQueue.main.async {
+                switch result {
+                case .success:
+                    self.startPollingForBackend()
+                case .failure(let error):
+                    self.showInstallFailure(error)
+                }
+            }
+        }
+    }
+
+    @objc private func uninstallService(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "卸载 AirShare 后台服务？"
+        alert.informativeText = """
+        后台服务将停止，并从登录启动项中移除。接收到的文件、历史记录和下载文件夹会保留。
+
+        已安装的 AirShare.app 不会自动删除，可以把它移到废纸篓。
+        """
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "卸载后台服务")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            manager.uninstallService()
+            NSApp.terminate(nil)
+        }
+    }
+
+    // MARK: WKWebView navigation
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        if url.scheme == "about" || url.scheme == "data" || url.scheme == "blob" {
+            decisionHandler(.allow)
+            return
+        }
+        if url.host == "127.0.0.1" || url.host == "localhost" {
+            decisionHandler(.allow)
+            return
+        }
+        if navigationAction.navigationType == .linkActivated {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+        } else {
+            decisionHandler(.allow)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        applyNativeShell()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let nsError = error as NSError
+        if !installInProgress && nsError.code != NSURLErrorCancelled {
+            updateServiceLabels(running: false)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // The menu bar item and the background service stay available.
+    }
+}
+
+// MARK: - Entry point
+
+@main
+struct AirShareMain {
+    static func main() {
+        let args = CommandLine.arguments
+        let manager = ServiceManager()
+
+        if args.contains("--install-only") {
+            do {
+                let url = try manager.installAndStart()
+                print("AirShare backend installed and started at \(url.absoluteString)")
+                exit(0)
+            } catch {
+                let message = "AirShare install failed: \(error.localizedDescription)\n"
+                FileHandle.standardError.write(Data(message.utf8))
+                exit(1)
+            }
+        }
+
+        if args.contains("--uninstall") {
+            manager.uninstallService()
+            print("AirShare backend service uninstalled")
+            exit(0)
+        }
+
+        if args.contains("--status") {
+            print("installed=\(FileManager.default.fileExists(atPath: manager.launchAgentPath.path))")
+            print("loaded=\(manager.isServiceLoaded)")
+            print("url=\(manager.currentBaseURL().absoluteString)")
+            exit(0)
+        }
+
+        let application = NSApplication.shared
+        let delegate = AppDelegate()
+        application.delegate = delegate
+        application.setActivationPolicy(.regular)
+        application.run()
+    }
+}

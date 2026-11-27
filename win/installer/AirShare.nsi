@@ -1,0 +1,185 @@
+Unicode true
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "x64.nsh"
+
+!ifndef STAGE
+  !error "STAGE is required"
+!endif
+!ifndef OUTFILE
+  !error "OUTFILE is required"
+!endif
+!ifndef APP_VERSION
+  !define APP_VERSION "0.2.0"
+!endif
+
+Name "AirShare"
+OutFile "${OUTFILE}"
+InstallDir "$PROGRAMFILES64\AirShare"
+InstallDirRegKey HKLM "Software\AirShare" "Install_Dir"
+RequestExecutionLevel admin
+SetCompressor /SOLID lzma
+SetCompressorDictSize 128
+CRCCheck on
+BrandingText "AirShare · 局域网文件传输"
+
+VIProductVersion "${APP_VERSION}.0"
+VIAddVersionKey "ProductName" "AirShare"
+VIAddVersionKey "CompanyName" "AirShare"
+VIAddVersionKey "FileDescription" "AirShare 局域网文件传输"
+VIAddVersionKey "FileVersion" "${APP_VERSION}"
+VIAddVersionKey "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey "LegalCopyright" "MIT License"
+
+!define MUI_ICON "AirShare.ico"
+!define MUI_UNICON "AirShare.ico"
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_RUN_TEXT "打开 AirShare"
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchTray
+!define MUI_FINISHPAGE_RUN
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "LICENSE.txt"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "AirShare 需要 64 位 Windows。"
+    Abort
+  ${EndIf}
+  SetRegView 64
+FunctionEnd
+
+Function LaunchTray
+  ; The service is already running. Open the tray UI; if this is elevated,
+  ; the next login still starts a normal, non-elevated tray process.
+  ExecShell "open" "$INSTDIR\tray\AirShareTray.exe"
+FunctionEnd
+
+Section "AirShare" SEC_MAIN
+  SetShellVarContext all
+  SetRegView 64
+  SetOutPath "$INSTDIR"
+
+  ; Stop an existing tray and service before replacing binaries.
+  nsExec::ExecToLog 'taskkill /F /IM AirShareTray.exe'
+
+  ; Migrate from the old batch/Edge package, if present. Ending the task stops
+  ; its pythonw backend so it cannot keep port 47824 and race the new service.
+  nsExec::ExecToLog 'schtasks /End /TN "AirShare"'
+  nsExec::ExecToLog 'schtasks /Delete /TN "AirShare" /F'
+  RMDir /r "$LOCALAPPDATA\AirShare\app"
+  Delete "$SMPROGRAMS\AirShare\重启 AirShare 后台.lnk"
+
+  IfFileExists "$INSTDIR\service\AirShareService.exe" 0 no_old_service
+    nsExec::ExecToLog '"$INSTDIR\service\AirShareService.exe" --uninstall'
+    Sleep 1500
+  no_old_service:
+
+  RMDir /r "$INSTDIR\tray"
+  RMDir /r "$INSTDIR\service"
+  RMDir /r "$INSTDIR\runtime"
+
+  CreateDirectory "$INSTDIR\tray"
+  CreateDirectory "$INSTDIR\service"
+  CreateDirectory "$INSTDIR\runtime"
+
+  SetOutPath "$INSTDIR\tray"
+  File /r "${STAGE}\tray\*.*"
+  SetOutPath "$INSTDIR\service"
+  File "${STAGE}\service\AirShareService.exe"
+  SetOutPath "$INSTDIR\runtime"
+  File /r "${STAGE}\runtime\*.*"
+  SetOutPath "$INSTDIR"
+  File "${STAGE}\MicrosoftEdgeWebview2Setup.exe"
+  File "${STAGE}\README.txt"
+  File "${STAGE}\README-THIRD-PARTY.md"
+  File "${STAGE}\LICENSE.txt"
+  SetOutPath "$INSTDIR\licenses"
+  File /r "${STAGE}\licenses\*.*"
+  SetOutPath "$INSTDIR"
+
+  ; WebView2 is a Windows platform runtime; install it if it is not already present.
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 == ""
+    ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+    ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+    DetailPrint "正在安装 Microsoft Edge WebView2 运行时..."
+    ExecWait '"$INSTDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $1
+    ${If} $1 != 0
+      MessageBox MB_ICONEXCLAMATION "WebView2 运行时没有安装成功。AirShare 界面需要它；请连接网络后重新运行安装程序，或手动安装 Microsoft Edge WebView2 Runtime。"
+    ${EndIf}
+  ${EndIf}
+
+  ; True Windows service, local system account, automatic startup.
+  DetailPrint "正在注册 AirShare 后台服务..."
+  nsExec::ExecToLog '"$INSTDIR\service\AirShareService.exe" --install'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "AirShare 后台服务注册失败。请以管理员身份重新运行安装程序。"
+    Abort
+  ${EndIf}
+
+  ; Allow LAN traffic through Windows Firewall for the bundled Python runtime.
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="AirShare"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="AirShare" dir=in action=allow program="$INSTDIR\runtime\pythonw.exe" enable=yes profile=any'
+
+  ; Service runs as LocalSystem; make its data and received-files folders usable by users.
+  ReadEnvStr $0 "PROGRAMDATA"
+  ReadEnvStr $1 "PUBLIC"
+  CreateDirectory "$0\AirShare"
+  CreateDirectory "$1\AirShare"
+  nsExec::ExecToLog 'icacls "$0\AirShare" /grant *S-1-5-32-545:(OI)(CI)M /T'
+  nsExec::ExecToLog 'icacls "$1\AirShare" /grant *S-1-5-32-545:(OI)(CI)M /T'
+
+  ; Tray starts at login; service starts at boot independently.
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AirShareTray" '"$INSTDIR\tray\AirShareTray.exe" --tray'
+
+  CreateDirectory "$SMPROGRAMS\AirShare"
+  CreateShortCut "$DESKTOP\AirShare.lnk" "$INSTDIR\tray\AirShareTray.exe" "" "$INSTDIR\tray\AirShareTray.exe" 0
+  CreateShortCut "$SMPROGRAMS\AirShare\AirShare.lnk" "$INSTDIR\tray\AirShareTray.exe" "" "$INSTDIR\tray\AirShareTray.exe" 0
+  CreateShortCut "$SMPROGRAMS\AirShare\卸载 AirShare.lnk" "$INSTDIR\Uninstall.exe"
+
+  WriteRegStr HKLM "Software\AirShare" "Install_Dir" "$INSTDIR"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirShare" "DisplayName" "AirShare"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirShare" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirShare" "Publisher" "AirShare"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirShare" "DisplayIcon" "$INSTDIR\tray\AirShareTray.exe"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirShare" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirShare" "InstallLocation" "$INSTDIR"
+  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirShare" "NoModify" 1
+  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirShare" "NoRepair" 1
+
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext all
+  SetRegView 64
+  nsExec::ExecToLog 'taskkill /F /IM AirShareTray.exe'
+  IfFileExists "$INSTDIR\service\AirShareService.exe" 0 no_service
+    nsExec::ExecToLog '"$INSTDIR\service\AirShareService.exe" --uninstall'
+    Sleep 1500
+  no_service:
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="AirShare"'
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AirShareTray"
+  Delete "$DESKTOP\AirShare.lnk"
+  Delete "$SMPROGRAMS\AirShare\AirShare.lnk"
+  Delete "$SMPROGRAMS\AirShare\卸载 AirShare.lnk"
+  RMDir "$SMPROGRAMS\AirShare"
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirShare"
+  DeleteRegKey HKLM "Software\AirShare"
+  RMDir /r "$INSTDIR"
+  MessageBox MB_ICONINFORMATION "AirShare 已卸载。$\r$\n$\r$\n为防止误删，已经收到的文件和历史记录仍然保留：$\r$\nC:\Users\Public\AirShare$\r$\nC:\ProgramData\AirShare"
+SectionEnd
