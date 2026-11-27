@@ -1420,3 +1420,24 @@ html.utility-mode .modal {
   padding: 38px 46px 46px;
   animation: none;
 }
+
+/* macOS send window: no native titlebar, so the page carries the only close control. */
+.window-close {
+  display: none;
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 30;
+  width: 33px;
+  height: 33px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 253, 248, 0.82);
+  color: var(--muted);
+  place-items: center;
+  backdrop-filter: blur(8px);
+}
+html.mac-shell .window-close { display: grid; }
+html.mac-shell.utility-mode .window-close { display: none; }
+.window-close:hover { color: var(--ink); background: #fffdf8; }
+.window-close .icon { width: 15px; height: 15px; }

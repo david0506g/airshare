@@ -1436,6 +1436,9 @@
 
     $("#invite-btn").addEventListener("click", openInvite);
     $("#settings-btn").addEventListener("click", openSettings);
+    $("#window-close")?.addEventListener("click", () => {
+      postNative("closeWindow");
+    });
     $("#account-btn")?.addEventListener("click", openSettings);
     $("#refresh-peers").addEventListener("click", refreshPeers);
     $("#add-peer-btn").addEventListener("click", openAddPeer);

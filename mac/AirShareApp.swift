@@ -973,6 +973,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 completionHandler: nil
             )
         }
+        if activeSendPeerId != nil {
+            enterUtilityWindowChrome()
+        }
         if let peerId = pendingPeerSelection {
             pendingPeerSelection = nil
             let escaped = peerId
@@ -1014,6 +1017,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             reinstallServiceFromSettings()
         case "uninstallService":
             uninstallService(nil)
+        case "closeWindow":
+            leaveUtilityWindowChrome()
+            window?.orderOut(nil)
         case "modalClosed":
             documentUtilityModeEnded()
             if activeSendPeerId == nil, window?.isVisible == true {

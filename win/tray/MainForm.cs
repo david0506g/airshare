@@ -474,10 +474,8 @@ namespace AirShareTray
                         }
                         break;
                     case "modalClosed":
-                        if (string.IsNullOrEmpty(_activeSendPeerId) && Visible)
-                        {
-                            HideToTray(showHint: false);
-                        }
+                    case "closeWindow":
+                        if (Visible) HideToTray(showHint: false);
                         break;
                 }
             }

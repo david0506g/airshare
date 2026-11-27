@@ -12,10 +12,10 @@
   <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <script src="/static/boot.js?v=0.3.5"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.3.5">
-  <script src="/static/qrcode.js?v=0.3.5" defer></script>
-  <script src="/static/app.js?v=0.3.5" defer></script>
+  <script src="/static/boot.js?v=0.3.6"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=0.3.6">
+  <script src="/static/qrcode.js?v=0.3.6" defer></script>
+  <script src="/static/app.js?v=0.3.6" defer></script>
 </head>
 <body>
   <svg class="svg-defs" aria-hidden="true" focusable="false">
@@ -83,6 +83,9 @@
   </section>
 
   <div class="app" id="app" hidden>
+    <button class="window-close" id="window-close" type="button" aria-label="关闭窗口">
+      <svg class="icon"><use href="#i-x"></use></svg>
+    </button>
     <header class="topbar container">
       <a class="brand" href="/" aria-label="AirShare 首页">
         <span class="brand-mark" aria-hidden="true">
