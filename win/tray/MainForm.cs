@@ -709,7 +709,9 @@ p{color:#687970;font-size:13px;line-height:1.75;margin:0 0 8px}code{display:bloc
 
         private void ShowAirShare()
         {
-            ShowInTaskbar = true;
+            // Keep ShowInTaskbar stable: toggling it while a WebView2 child is
+            // parented recreates the WinForms handle and can fail with
+            // "Failed to set the Win32 parent window of the control."
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Show();
             Activate();
@@ -719,7 +721,6 @@ p{color:#687970;font-size:13px;line-height:1.75;margin:0 0 8px}code{display:bloc
         private void HideToTray(bool showHint = true)
         {
             Hide();
-            ShowInTaskbar = false;
             _activeSendPeerId = null;
             if (showHint && !_closeHintShown)
             {

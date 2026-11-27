@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -31,7 +32,36 @@ namespace AirShareTray
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (_, eventArgs) => ReportCrash(eventArgs.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+            {
+                if (eventArgs.ExceptionObject is Exception exception) ReportCrash(exception);
+            };
             Application.Run(new MainForm(args));
+        }
+
+        private static void ReportCrash(Exception exception)
+        {
+            var logPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "AirShare",
+                "airshare.log");
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+                File.AppendAllText(
+                    logPath,
+                    $"[{DateTime.Now:O}] Unhandled UI exception:\n{exception}\n");
+            }
+            catch { }
+
+            MessageBox.Show(
+                "AirShare 遇到错误，详细信息已写入：\n" + logPath + "\n\n" +
+                exception.Message,
+                "AirShare",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
         }
     }
 }
