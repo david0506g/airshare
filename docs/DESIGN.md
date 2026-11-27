@@ -30,6 +30,8 @@ v0.2 把“界面”和“后台传输服务”拆开：
 
 Windows 服务以 LocalSystem 运行时，后端把 `/api/state.device.managed_service` 设为 `true`；前端据此隐藏“打开接收文件夹”和文件管理器按钮，所有本机文件操作改由托盘程序完成，避免在 Session 0 中调用 `os.startfile`。
 
+桌面发送窗口是极简模式：无顶栏、设备列表、留言和发送按钮，只有发送区与进度；目标离线时关闭。
+
 接收请求提醒不依赖页面是否可见：macOS 的 launchd 服务用 `--notify-desktop` 在收到新 offer 时激活 App，App 轮询 `/api/state` 后只显示右下角原生接收面板；Windows 托盘进程每 1.8 秒轮询待确认请求并显示原生对话框。主窗口和 WebView 确认框都不会因为接收而弹出。
 
 选择“每个桌面端一个本地 Web 服务”的原因：

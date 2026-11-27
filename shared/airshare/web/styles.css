@@ -1354,3 +1354,29 @@ html.native-shell .page-foot { display: none; }
 .switch input:checked + .switch-track { background: #2f6f54; }
 .switch input:checked + .switch-track::after { transform: translateX(18px); }
 .switch input:focus-visible + .switch-track { outline: 2px solid #2f6f54; outline-offset: 2px; }
+
+/* Native send windows: no brand header, no device list, no message/actions.
+   The body is exactly: "发送文件" -> drop zone -> live progress. */
+html.mac-shell .topbar,
+html.win-shell .topbar { display: none; }
+html.mac-shell .workbench,
+html.win-shell .workbench { margin-top: 16px; }
+html.mac-shell .compose-head .panel-kicker,
+html.win-shell .compose-head .panel-kicker { display: none; }
+html.mac-shell .target-banner,
+html.win-shell .target-banner,
+html.mac-shell .send-options,
+html.win-shell .send-options,
+html.mac-shell .file-queue,
+html.win-shell .file-queue { display: none; }
+html.mac-shell .activity-section .section-head,
+html.win-shell .activity-section .section-head { display: none; }
+html.mac-shell .activity-section,
+html.win-shell .activity-section { margin-top: 16px; }
+html.mac-shell .activity-section.activity-empty,
+html.win-shell .activity-section.activity-empty { display: none; }
+html.mac-shell .activity-list,
+html.win-shell .activity-list { gap: 8px; }
+
+.settings-links { flex-wrap: wrap; }
+.danger-link { color: #a64b32 !important; }

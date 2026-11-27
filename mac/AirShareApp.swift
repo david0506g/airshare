@@ -321,6 +321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var alertedIncoming = Set<String>()
     private var onlinePeers: [[String: Any]] = []
     private var deviceHidden = false
+    private var activeSendPeerId: String?
+    private var pendingOpenInvite = false
     private var incomingQueue: [[String: Any]] = []
     private var incomingPanel: IncomingPanelController?
     private var pendingPeerSelection: String?
@@ -513,6 +515,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 self.incomingPollInFlight = false
                 if gotState {
                     self.onlinePeers = peers
+                    if let active = self.activeSendPeerId,
+                       !peers.contains(where: { ($0["id"] as? String) == active }) {
+                        self.activeSendPeerId = nil
+                        if self.window?.isVisible == true {
+                            self.window?.orderOut(nil)
+                        }
+                    }
                     if self.deviceHidden != hiddenFlag {
                         self.deviceHidden = hiddenFlag
                         self.rebuildStatusMenu()
@@ -704,10 +713,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard let menu = statusItem.menu else { return }
         menu.removeAllItems()
 
-        let openItem = NSMenuItem(title: "打开 AirShare", action: #selector(showMainWindow(_:)), keyEquivalent: "")
-        openItem.target = self
-        menu.addItem(openItem)
-
         serviceStatusLabel = NSMenuItem(title: "状态：检查中…", action: nil, keyEquivalent: "")
         serviceStatusLabel.isEnabled = false
         menu.addItem(serviceStatusLabel)
@@ -756,6 +761,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         menu.addItem(.separator())
 
+        let inviteItem = NSMenuItem(title: "手机加入…", action: #selector(openInviteFromMenu(_:)), keyEquivalent: "")
+        inviteItem.target = self
+        menu.addItem(inviteItem)
+
         let settingsItem = NSMenuItem(
             title: "设置…",
             action: #selector(openSettings(_:)),
@@ -763,23 +772,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         )
         settingsItem.target = self
         menu.addItem(settingsItem)
-
-        let downloadsItem = NSMenuItem(title: "打开接收文件夹", action: #selector(openDownloads(_:)), keyEquivalent: "")
-        downloadsItem.target = self
-        menu.addItem(downloadsItem)
-
-        let logsItem = NSMenuItem(title: "查看后台日志", action: #selector(openLogs(_:)), keyEquivalent: "")
-        logsItem.target = self
-        menu.addItem(logsItem)
-        menu.addItem(.separator())
-
-        let restartItem = NSMenuItem(title: "重新启动后台服务", action: #selector(restartService(_:)), keyEquivalent: "")
-        restartItem.target = self
-        menu.addItem(restartItem)
-
-        let uninstallItem = NSMenuItem(title: "卸载后台服务…", action: #selector(uninstallService(_:)), keyEquivalent: "")
-        uninstallItem.target = self
-        menu.addItem(uninstallItem)
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "退出 AirShare", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -867,28 +859,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         quit.target = NSApp
         appMenu.addItem(quit)
 
-        let airShareMenuItem = NSMenuItem()
-        mainMenu.addItem(airShareMenuItem)
-        let airShareMenu = NSMenu(title: "服务")
-        airShareMenuItem.submenu = airShareMenu
-
-        let show = NSMenuItem(title: "打开 AirShare 主窗口", action: #selector(showMainWindow(_:)), keyEquivalent: "0")
-        show.target = self
-        airShareMenu.addItem(show)
-        let downloads = NSMenuItem(title: "打开接收文件夹", action: #selector(openDownloads(_:)), keyEquivalent: "")
-        downloads.target = self
-        airShareMenu.addItem(downloads)
-        let logs = NSMenuItem(title: "查看后台日志", action: #selector(openLogs(_:)), keyEquivalent: "")
-        logs.target = self
-        airShareMenu.addItem(logs)
-        airShareMenu.addItem(.separator())
-        let restart = NSMenuItem(title: "重新启动后台服务", action: #selector(restartService(_:)), keyEquivalent: "")
-        restart.target = self
-        airShareMenu.addItem(restart)
-        let uninstall = NSMenuItem(title: "卸载后台服务…", action: #selector(uninstallService(_:)), keyEquivalent: "")
-        uninstall.target = self
-        airShareMenu.addItem(uninstall)
-
         let editMenuItem = NSMenuItem()
         mainMenu.addItem(editMenuItem)
         let editMenu = NSMenu(title: "编辑")
@@ -932,14 +902,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc private func choosePeerFromMenu(_ sender: NSMenuItem) {
         guard let peerId = sender.representedObject as? String, !peerId.isEmpty else { return }
+        activeSendPeerId = peerId
         showMainWindow(nil)
         pendingPeerSelection = peerId
         applyPendingUIRequests()
     }
 
     @objc private func openSettings(_ sender: Any?) {
+        activeSendPeerId = nil
         showMainWindow(nil)
         pendingOpenSettings = true
+        applyPendingUIRequests()
+    }
+
+    @objc private func openInviteFromMenu(_ sender: Any?) {
+        activeSendPeerId = nil
+        showMainWindow(nil)
+        pendingOpenInvite = true
         applyPendingUIRequests()
     }
 
@@ -962,14 +941,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 completionHandler: nil
             )
         }
+        if pendingOpenInvite {
+            pendingOpenInvite = false
+            webView.evaluateJavaScript(
+                "document.getElementById('invite-btn')?.click();",
+                completionHandler: nil
+            )
+        }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "nativeShell",
               let body = message.body as? [String: Any],
               let action = body["action"] as? String else { return }
-        if action == "chooseDownloadsFolder" {
+        switch action {
+        case "chooseDownloadsFolder":
             changeDownloadsFolder(nil)
+        case "openLogs":
+            openLogs(nil)
+        case "reinstallService":
+            reinstallServiceFromSettings()
+        case "uninstallService":
+            uninstallService(nil)
+        case "modalClosed":
+            if activeSendPeerId == nil, window?.isVisible == true {
+                window?.orderOut(nil)
+            }
+        default:
+            break
         }
     }
 
@@ -1090,6 +1089,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
     }
 
+    private func reinstallServiceFromSettings() {
+        loadedURLString = nil
+        loadLoadingPage(message: "正在重新安装后台服务…")
+        updateServiceLabels(running: false)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let result: Result<Void, Error> = Result {
+                self.manager.uninstallService()
+                _ = try self.manager.installAndStart()
+            }
+            DispatchQueue.main.async {
+                switch result {
+                case .success:
+                    self.startPollingForBackend()
+                case .failure(let error):
+                    self.showInstallFailure(error)
+                }
+            }
+        }
+    }
+
     @objc private func uninstallService(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "卸载 AirShare 后台服务？"
@@ -1144,6 +1164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func windowWillClose(_ notification: Notification) {
+        activeSendPeerId = nil
         // The menu bar item and the background service stay available.
     }
 }

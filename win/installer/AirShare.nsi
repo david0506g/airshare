@@ -223,8 +223,8 @@ Section "AirShare" SEC_MAIN
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AirShareTray" '"$INSTDIR\tray\AirShareTray.exe" --tray'
 
   CreateDirectory "$SMPROGRAMS\AirShare"
-  CreateShortCut "$DESKTOP\AirShare.lnk" "$INSTDIR\tray\AirShareTray.exe" "" "$INSTDIR\tray\AirShareTray.exe" 0
-  CreateShortCut "$SMPROGRAMS\AirShare\AirShare.lnk" "$INSTDIR\tray\AirShareTray.exe" "" "$INSTDIR\tray\AirShareTray.exe" 0
+  CreateShortCut "$DESKTOP\AirShare.lnk" "$INSTDIR\tray\AirShareTray.exe" "--tray" "$INSTDIR\tray\AirShareTray.exe" 0
+  CreateShortCut "$SMPROGRAMS\AirShare\AirShare.lnk" "$INSTDIR\tray\AirShareTray.exe" "--tray" "$INSTDIR\tray\AirShareTray.exe" 0
   CreateShortCut "$SMPROGRAMS\AirShare\卸载 AirShare.lnk" "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKLM "Software\AirShare" "Install_Dir" "$INSTDIR"

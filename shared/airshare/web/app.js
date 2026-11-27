@@ -642,6 +642,8 @@
 
     const cards = [...incoming, ...outgoing].sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
     const list = $("#activity-list");
+    const section = $("#activity-section");
+    if (section) section.classList.toggle("activity-empty", cards.length === 0);
     if (!cards.length) {
       list.innerHTML = `<div class="empty-panel">${svgIcon("i-clock")}<span><strong>现在很安静。</strong> 发送文件后，进度和接收请求会出现在这里。</span></div>`;
       return;
@@ -895,6 +897,7 @@
     document.body.classList.remove("modal-open");
     S.modalOpen = null;
     if (name === "request") S.requestTransferId = null;
+    postNative("modalClosed");
     const focus = S.focusBeforeModal;
     S.focusBeforeModal = null;
     if (focus && typeof focus.focus === "function" && document.contains(focus)) {
@@ -975,6 +978,32 @@
     return Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeShell);
   }
 
+  function hasWindowsShellBridge() {
+    return document.documentElement.classList.contains("win-shell") &&
+      Boolean(window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function");
+  }
+
+  function hasAnyNativeBridge() {
+    return hasNativeShellBridge() || hasWindowsShellBridge();
+  }
+
+  function postNative(action, payload = {}) {
+    const message = { action, ...payload };
+    if (hasNativeShellBridge()) {
+      window.webkit.messageHandlers.nativeShell.postMessage(message);
+      return true;
+    }
+    if (hasWindowsShellBridge()) {
+      window.chrome.webview.postMessage(message);
+      return true;
+    }
+    return false;
+  }
+
+  function isWindowsShell() {
+    return document.documentElement.classList.contains("win-shell");
+  }
+
   function isMacShell() {
     return document.documentElement.classList.contains("mac-shell");
   }
@@ -989,6 +1018,12 @@
       $("#device-name-input").value = device.name || "";
       const hiddenToggle = $("#hidden-toggle");
       if (hiddenToggle) hiddenToggle.checked = Boolean(device.hidden);
+      const autoStartRow = $("#settings-autostart-row");
+      if (autoStartRow) autoStartRow.hidden = !hasWindowsShellBridge();
+      const serviceActions = $("#settings-service-actions");
+      if (serviceActions) serviceActions.hidden = !hasNativeShellBridge();
+      const logsLink = $("#settings-logs");
+      if (logsLink) logsLink.hidden = !hasAnyNativeBridge();
       $("#downloads-name").textContent = device.download_dir_name || "AirShare";
       const urls = device.lan_urls || [];
       $("#settings-address").textContent = urls.length ? urls.map((u) => u.url).join("  ") : "未检测到";
@@ -996,12 +1031,13 @@
       $("#settings-version").textContent = `v${(S.data.app && S.data.app.version) || "0.2.0"}`;
       const openFolder = $("#settings-open-folder");
       if (openFolder) {
-        openFolder.hidden = Boolean(device.managed_service);
+        openFolder.hidden = Boolean(device.managed_service) && !hasWindowsShellBridge();
       }
       const changeDownloads = $("#change-downloads");
       if (changeDownloads) {
         changeDownloads.hidden = Boolean(device.managed_service) || !hasNativeShellBridge();
       }
+      if (hasWindowsShellBridge()) postNative("getAutoStart");
     } else {
       $("#remote-host-name").textContent = device.name || "这台电脑";
       $("#remote-address").textContent = window.location.host;
@@ -1041,6 +1077,7 @@
   }
 
   async function openDownloadFolder() {
+    if (hasWindowsShellBridge() && postNative("openDownloads")) return;
     try {
       await api("/api/open-downloads", { method: "POST" });
       toast("已在文件管理器中打开接收文件夹");
@@ -1154,6 +1191,21 @@
     renderSelection(true);
   }
 
+  function isNativeSendShell() {
+    return document.documentElement.classList.contains("mac-shell") ||
+      document.documentElement.classList.contains("win-shell");
+  }
+
+  function maybeAutoSendNative() {
+    if (!isNativeSendShell()) return;
+    if (!S.selectedPeerId || !S.files.length || S.sending || hasLiveOutgoing()) return;
+    window.setTimeout(() => {
+      if (S.selectedPeerId && S.files.length && !S.sending && !hasLiveOutgoing()) {
+        sendSelected();
+      }
+    }, 120);
+  }
+
   async function entriesFromInput(fileList) {
     return Array.from(fileList).map((file) => ({ file, path: file.webkitRelativePath || file.name }));
   }
@@ -1229,7 +1281,6 @@
       return;
     }
     const files = S.files.slice();
-    const message = $("#message-input").value.trim().slice(0, 240);
     const button = $("#send-btn");
     S.sending = true;
     setButtonBusy(button, true, "准备中…");
@@ -1238,7 +1289,6 @@
         method: "POST",
         json: {
           peer_id: peer.id,
-          message,
           files: files.map((entry) => ({
             name: entry.file.name,
             relative_path: entry.path,
@@ -1249,7 +1299,6 @@
       S.outgoingFiles.set(transfer.id, files);
       S.files = [];
       S.selectedPeerId = null;
-      $("#message-input").value = "";
       S.filesFingerprint = "";
       renderSelection(true);
       toast(`已向「${peer.name}」发出接收请求`);
@@ -1385,6 +1434,22 @@
     });
     $("#settings-invite").addEventListener("click", openInvite);
     $("#settings-open-folder").addEventListener("click", openDownloadFolder);
+    $("#settings-logs")?.addEventListener("click", () => {
+      if (!postNative("openLogs")) toast("当前环境无法打开后台日志", "warn");
+    });
+    $("#settings-reinstall")?.addEventListener("click", () => {
+      if (!postNative("reinstallService")) toast("当前环境无法重装后台服务", "warn");
+    });
+    $("#settings-uninstall")?.addEventListener("click", () => {
+      if (!postNative("uninstallService")) toast("当前环境无法卸载后台服务", "warn");
+    });
+    $("#auto-start-toggle")?.addEventListener("change", (event) => {
+      const enabled = Boolean(event.currentTarget.checked);
+      if (!postNative("setAutoStart", { enabled })) {
+        event.currentTarget.checked = !enabled;
+        toast("当前环境无法修改随系统启动", "warn");
+      }
+    });
     $("#hidden-toggle")?.addEventListener("change", async (event) => {
       const checkbox = event.currentTarget;
       const hidden = Boolean(checkbox.checked);
@@ -1406,6 +1471,15 @@
       window.webkit.messageHandlers.nativeShell.postMessage({ action: "chooseDownloadsFolder" });
     });
     $("#logout-remote").addEventListener("click", logoutRemote);
+    if (hasWindowsShellBridge()) {
+      window.chrome.webview.addEventListener("message", (event) => {
+        const data = event.data;
+        if (data && data.type === "autoStart") {
+          const toggle = $("#auto-start-toggle");
+          if (toggle) toggle.checked = Boolean(data.value);
+        }
+      });
+    }
 
     $("#pick-files").addEventListener("click", (event) => {
       event.stopPropagation();
@@ -1419,11 +1493,13 @@
       const entries = await entriesFromInput(event.target.files);
       event.target.value = "";
       addFiles(entries);
+      maybeAutoSendNative();
     });
     $("#folder-input").addEventListener("change", async (event) => {
       const entries = await entriesFromInput(event.target.files);
       event.target.value = "";
       addFiles(entries);
+      maybeAutoSendNative();
     });
     $("#clear-files").addEventListener("click", clearFiles);
     $("#send-btn").addEventListener("click", sendSelected);
@@ -1432,13 +1508,6 @@
       renderPeers();
       renderSelection();
     });
-    $("#message-input").addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.isComposing) {
-        event.preventDefault();
-        if (!$("#send-btn").disabled) sendSelected();
-      }
-    });
-
     const dropzone = $("#dropzone");
     dropzone.addEventListener("click", (event) => {
       if (event.target.closest("button")) return;
@@ -1485,12 +1554,15 @@
           const before = S.files.length;
           addFiles(entries);
           // Dragging onto a selected device is the send action: no second click.
-          if (S.files.length > before && S.selectedPeerId && !S.sending && !hasLiveOutgoing()) {
-            window.setTimeout(() => {
-              if (S.files.length && S.selectedPeerId && !S.sending && !hasLiveOutgoing()) {
-                sendSelected();
-              }
-            }, 120);
+          if (S.files.length > before) {
+            if (isNativeSendShell()) maybeAutoSendNative();
+            else if (S.selectedPeerId && !S.sending && !hasLiveOutgoing()) {
+              window.setTimeout(() => {
+                if (S.files.length && S.selectedPeerId && !S.sending && !hasLiveOutgoing()) {
+                  sendSelected();
+                }
+              }, 120);
+            }
           }
         }
       } catch (error) {

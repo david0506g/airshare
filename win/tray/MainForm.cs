@@ -29,7 +29,6 @@ namespace AirShareTray
         private readonly ToolStripMenuItem _hiddenMenuItem;
         private readonly ToolStripMenuItem _devicesHeader;
         private readonly List<ToolStripMenuItem> _deviceMenuItems = new();
-        private readonly ToolStripMenuItem _autoStartMenuItem;
         private readonly System.Windows.Forms.Timer _healthTimer;
         private readonly System.Windows.Forms.Timer _incomingTimer;
         private readonly HashSet<string> _alertedIncoming = new(StringComparer.Ordinal);
@@ -50,12 +49,13 @@ namespace AirShareTray
         private IncomingDialog? _incomingDialog;
         private List<PeerMenuEntry> _onlinePeers = new();
         private string? _pendingPeerId;
+        private string? _activeSendPeerId;
         private string _baseUrl = "http://127.0.0.1:47824/";
         private string _lastNavigatedUrl = "";
 
         public MainForm(string[] args)
         {
-            _startHidden = Array.Exists(args, a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase));
+            _startHidden = true;
 
             var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
             _dataDir = Path.Combine(programData, "AirShare");
@@ -87,9 +87,6 @@ namespace AirShareTray
                 Visible = true
             };
             _trayMenu = new ContextMenuStrip();
-            var open = new ToolStripMenuItem("打开 AirShare", null, (_, _) => ShowAirShare());
-            open.Font = new Font(open.Font, FontStyle.Bold);
-            _trayMenu.Items.Add(open);
             _statusMenuItem = new ToolStripMenuItem("后台服务：正在连接…") { Enabled = false };
             _trayMenu.Items.Add(_statusMenuItem);
             _hiddenMenuItem = new ToolStripMenuItem("隐身");
@@ -99,23 +96,16 @@ namespace AirShareTray
             _devicesHeader = new ToolStripMenuItem("附近设备") { Enabled = false };
             _trayMenu.Items.Add(_devicesHeader);
             _trayMenu.Items.Add(new ToolStripSeparator());
-            _trayMenu.Items.Add(new ToolStripMenuItem("打开接收文件夹", null, (_, _) => OpenReceivedFolder()));
-            _trayMenu.Items.Add(new ToolStripMenuItem("查看后台日志", null, (_, _) => OpenLog()));
-            _trayMenu.Items.Add(new ToolStripMenuItem("重新连接界面", null, (_, _) => Reconnect()));
-            _trayMenu.Items.Add(new ToolStripSeparator());
-            _autoStartMenuItem = new ToolStripMenuItem("登录时启动托盘")
-            {
-                CheckOnClick = true,
-                Checked = ReadAutoStart()
-            };
-            _autoStartMenuItem.Click += (_, _) => SetAutoStart(_autoStartMenuItem.Checked);
-            _trayMenu.Items.Add(_autoStartMenuItem);
+            var settingsItem = new ToolStripMenuItem("设置…");
+            settingsItem.Click += async (_, _) => await OpenWebModalFromTray("#settings-btn");
+            _trayMenu.Items.Add(settingsItem);
+            var inviteItem = new ToolStripMenuItem("手机加入…");
+            inviteItem.Click += async (_, _) => await OpenWebModalFromTray("#invite-btn");
+            _trayMenu.Items.Add(inviteItem);
             _trayMenu.Items.Add(new ToolStripSeparator());
             _trayMenu.Items.Add(new ToolStripMenuItem("退出托盘（后台服务继续运行）", null, (_, _) => QuitTray()));
             RebuildDeviceMenu();
             _notifyIcon.ContextMenuStrip = _trayMenu;
-            _notifyIcon.DoubleClick += (_, _) => ShowAirShare();
-            _notifyIcon.BalloonTipClicked += (_, _) => ShowAirShare();
 
             _healthTimer = new System.Windows.Forms.Timer { Interval = 5000 };
             _healthTimer.Tick += async (_, _) => await CheckHealthAsync();
@@ -143,7 +133,7 @@ namespace AirShareTray
                 {
                     if (!timedOut && !IsDisposed)
                     {
-                        try { BeginInvoke(new Action(ShowAirShare)); } catch { }
+                        try { BeginInvoke(new Action(async () => await OpenWebModalFromTray("#settings-btn"))); } catch { }
                     }
                 },
                 null,
@@ -164,6 +154,7 @@ namespace AirShareTray
                 var environment = await CoreWebView2Environment.CreateAsync(null, webViewData);
                 await _webView.EnsureCoreWebView2Async(environment);
                 _webViewReady = true;
+                _webView.CoreWebView2.WebMessageReceived += (_, e) => HandleWebMessage(e.WebMessageAsJson);
                 _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
                 _webView.CoreWebView2.Settings.AreDevToolsEnabled = false;
                 _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
@@ -351,10 +342,16 @@ namespace AirShareTray
 
         private void UpdateOnlinePeers(List<PeerMenuEntry> peers)
         {
-            if (_trayMenu.Visible) return;
-            if (peers.SequenceEqual(_onlinePeers)) return;
+            var activeGone = !string.IsNullOrEmpty(_activeSendPeerId) &&
+                !peers.Any((peer) => string.Equals(peer.Id, _activeSendPeerId, StringComparison.Ordinal));
+            if (!activeGone && peers.SequenceEqual(_onlinePeers)) return;
             _onlinePeers = peers;
-            RebuildDeviceMenu();
+            if (!_trayMenu.Visible) RebuildDeviceMenu();
+            if (activeGone)
+            {
+                _activeSendPeerId = null;
+                if (Visible) HideToTray(showHint: false);
+            }
         }
 
         private void RebuildDeviceMenu()
@@ -392,6 +389,7 @@ namespace AirShareTray
 
         private async void OpenPeerFromTray(string peerId)
         {
+            _activeSendPeerId = peerId;
             _pendingPeerId = peerId;
             ShowAirShare();
             await ApplyPendingPeerSelectionAsync();
@@ -425,6 +423,81 @@ namespace AirShareTray
                     }
                 }
                 await Task.Delay(350);
+            }
+        }
+
+        private async Task OpenWebModalFromTray(string selector)
+        {
+            _activeSendPeerId = null;
+            ShowAirShare();
+            for (var i = 0; i < 12 && !_webViewReady; i++)
+            {
+                await Task.Delay(200);
+            }
+            if (!_webViewReady) return;
+            try
+            {
+                await _webView.CoreWebView2.ExecuteScriptAsync(
+                    $"document.querySelector({JsonSerializer.Serialize(selector)})?.click()");
+            }
+            catch
+            {
+                // The WebView may still be navigating; the next try is user-driven.
+            }
+        }
+
+        private void HandleWebMessage(string raw)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(raw);
+                var root = document.RootElement;
+                if (!root.TryGetProperty("action", out var actionElement)) return;
+                var action = actionElement.GetString() ?? "";
+                switch (action)
+                {
+                    case "openDownloads":
+                        OpenReceivedFolder();
+                        break;
+                    case "openLogs":
+                        OpenLog();
+                        break;
+                    case "getAutoStart":
+                        PostAutoStartState();
+                        break;
+                    case "setAutoStart":
+                        if (root.TryGetProperty("enabled", out var enabledElement) &&
+                            (enabledElement.ValueKind == JsonValueKind.True || enabledElement.ValueKind == JsonValueKind.False))
+                        {
+                            SetAutoStart(enabledElement.GetBoolean());
+                            PostAutoStartState();
+                        }
+                        break;
+                    case "modalClosed":
+                        if (string.IsNullOrEmpty(_activeSendPeerId) && Visible)
+                        {
+                            HideToTray(showHint: false);
+                        }
+                        break;
+                }
+            }
+            catch
+            {
+                // Ignore malformed native messages.
+            }
+        }
+
+        private void PostAutoStartState()
+        {
+            if (!_webViewReady || _webView.CoreWebView2 is null) return;
+            try
+            {
+                _webView.CoreWebView2.PostWebMessageAsJson(
+                    JsonSerializer.Serialize(new { type = "autoStart", value = ReadAutoStart() }));
+            }
+            catch
+            {
+                // WebView may be navigating.
             }
         }
 
@@ -602,6 +675,7 @@ p{color:#687970;font-size:13px;line-height:1.75;margin:0 0 8px}code{display:bloc
         {
             Hide();
             ShowInTaskbar = false;
+            _activeSendPeerId = null;
             if (showHint && !_closeHintShown)
             {
                 _closeHintShown = true;
@@ -676,7 +750,6 @@ p{color:#687970;font-size:13px;line-height:1.75;margin:0 0 8px}code{display:bloc
                 if (!File.Exists(_settingsPath) && !ReadAutoStart())
                 {
                     SetAutoStart(true);
-                    _autoStartMenuItem.Checked = true;
                 }
             }
             catch { }

@@ -26,7 +26,8 @@ AirShare 现在是“一次安装，后台常驻”的程序。应用本身负�
 - 服务收到新的接收请求时会用 `open -b com.airshare.app` 激活 AirShare；App 自带的轮询只在右下角显示原生接收面板并播放提示音。因此即使主窗口关闭或 App 已退出，请求仍会出现（App 必须在 Applications 中）。
 - App 发送窗口默认 640×540，只显示发送区（不列在线设备/最近传输）；菜单栏直接列出附近设备，选择后打开窗口并自动选中该设备；拖入文件即自动发送。
 - 新接收请求不打开主窗口、不使用菜单确认：右下角弹出原生接收面板，接收默认选中，可拒绝；接收后显示进度，完成后自动关闭。后端仍用 `open -b` 在 App 未运行时拉起 App，但只显示面板。
-- 菜单栏/设置弹窗的「隐身模式」会停止广播并发送 bye；你仍可主动发送，收到的请求会被拒绝。
+- 菜单栏只保留状态、隐身、附近设备、手机加入、设置、退出；日志和后台服务操作在设置弹窗。
+- 发送窗口只有“发送文件”、拖拽区、传输进度；没有留言/发送按钮/最近传输。
 - 设置窗口中的「接收文件夹 → 更改…」会更新 `AirShare.DownloadsDirectory`、launchd plist 的 `--downloads` 并重启服务；已有文件不移动。
 
 这是用户级 launchd 服务，不是开机前运行的 root LaunchDaemon。这样设计是为了让文件进入当前用户的文件夹；它也意味着需要用户登录后才会启动。
@@ -123,7 +124,7 @@ pythonw.exe -m airshare --no-browser --service-mode \
 - SCM 服务本身异常退出时由 Windows 恢复策略重启；
 - 服务开机即启动，不要求用户先登录；
 - 服务运行在 Session 0，因此不能直接操作当前用户的桌面或私人下载目录；
-- 接收文件因此放在所有用户可访问的 `C:\Users\Public\AirShare`，托盘菜单可以直接打开。
+- 接收文件因此放在所有用户可访问的 `C:\Users\Public\AirShare`，可从托盘的设置弹窗打开。
 
 ### 托盘界面
 
@@ -132,10 +133,10 @@ pythonw.exe -m airshare --no-browser --service-mode \
 - 使用 `NotifyIcon` 常驻任务栏；
 - 使用 Microsoft Edge WebView2 控件承载同一套 AirShare UI；
 - 关闭主窗口只是隐藏到托盘，后台服务继续；
-- 托盘菜单：打开 AirShare、打开接收文件夹、查看日志、重新连接界面、登录时启动托盘、退出托盘；
-- 托盘轮询到新的待确认请求时，会自动显示窗口、播放提示音并弹出提醒；
+- 托盘菜单：状态、隐身、附近设备（动态列出“发送给…”）、设置、手机加入、退出；
+- 托盘轮询到新的待确认请求时，只弹出右下角原生接收对话框并播放提示音，不打开主窗口；
 - 退出托盘只退出界面，不停止 Windows 服务；
-- 安装器写入当前用户 Run 键，登录时自动启动托盘；也可以在托盘菜单里取消。
+- 安装器写入当前用户 Run 键，登录时自动启动托盘；可在设置弹窗的“随系统启动”里关闭。
 
 WebView2 是 Windows 的应用界面组件，不是打开外部 Edge/Chrome 浏览器。Windows 11 和大多数 Windows 10 已自带；安装器在缺失时会运行 Microsoft 的 WebView2 引导安装程序。若公司完全离线且没有 WebView2，需要预先分发 WebView2 Runtime。
 
@@ -162,7 +163,7 @@ Get-Content C:\ProgramData\AirShare\airshare.log -Tail 50
 
 - 重启服务（管理员 PowerShell）：`Restart-Service AirShare`
 - 停止服务：`Stop-Service AirShare`
-- 查看接收目录：托盘菜单“打开接收文件夹”
+- 查看接收目录：设置弹窗“打开接收文件夹”
 
 ### 更新
 
