@@ -1391,3 +1391,32 @@ html.win-shell .activity-list { gap: 8px; }
 }
 html.mac-shell .compose-target,
 html.win-shell .compose-target { font-size: 14px; }
+
+/* Native utility window: settings/QR replace the send sheet instead of
+   floating over it as a modal on top of the file window. */
+html.utility-mode .topbar,
+html.utility-mode .workbench,
+html.utility-mode .activity-section,
+html.utility-mode .history-section,
+html.utility-mode .page-foot,
+html.utility-mode .offline-banner { display: none !important; }
+html.utility-mode body { overflow: auto; }
+html.utility-mode .modal-layer {
+  display: block;
+  inset: 0;
+  padding: 0;
+  background: var(--paper);
+}
+html.utility-mode .modal-backdrop { display: none; }
+html.utility-mode .modal {
+  width: 100% !important;
+  height: 100%;
+  max-height: 100vh;
+  min-height: 100vh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 38px 46px 46px;
+  animation: none;
+}

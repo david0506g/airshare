@@ -900,24 +900,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // MARK: Native shell actions
 
+    private func showUtilityWindow(title: String, size: NSSize) {
+        activeSendPeerId = nil
+        guard let window else { return }
+        window.title = title
+        window.setContentSize(size)
+        window.center()
+        showMainWindow(nil)
+    }
+
     @objc private func choosePeerFromMenu(_ sender: NSMenuItem) {
         guard let peerId = sender.representedObject as? String, !peerId.isEmpty else { return }
         activeSendPeerId = peerId
+        window?.title = appName
+        window?.setContentSize(NSSize(width: 640, height: 540))
+        window?.center()
         showMainWindow(nil)
         pendingPeerSelection = peerId
         applyPendingUIRequests()
     }
 
     @objc private func openSettings(_ sender: Any?) {
-        activeSendPeerId = nil
-        showMainWindow(nil)
+        showUtilityWindow(title: "设置", size: NSSize(width: 680, height: 760))
         pendingOpenSettings = true
         applyPendingUIRequests()
     }
 
     @objc private func openInviteFromMenu(_ sender: Any?) {
-        activeSendPeerId = nil
-        showMainWindow(nil)
+        showUtilityWindow(title: "手机扫码", size: NSSize(width: 760, height: 720))
         pendingOpenInvite = true
         applyPendingUIRequests()
     }
@@ -937,14 +947,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if pendingOpenSettings {
             pendingOpenSettings = false
             webView.evaluateJavaScript(
-                "document.getElementById('settings-btn')?.click();",
+                "window.__airshareOpenUtility && window.__airshareOpenUtility('settings');",
                 completionHandler: nil
             )
         }
         if pendingOpenInvite {
             pendingOpenInvite = false
             webView.evaluateJavaScript(
-                "document.getElementById('invite-btn')?.click();",
+                "window.__airshareOpenUtility && window.__airshareOpenUtility('invite');",
                 completionHandler: nil
             )
         }
@@ -964,6 +974,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         case "uninstallService":
             uninstallService(nil)
         case "modalClosed":
+            documentUtilityModeEnded()
             if activeSendPeerId == nil, window?.isVisible == true {
                 window?.orderOut(nil)
             }
@@ -1161,6 +1172,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if !installInProgress && nsError.code != NSURLErrorCancelled {
             updateServiceLabels(running: false)
         }
+    }
+
+    private func documentUtilityModeEnded() {
+        window?.title = appName
     }
 
     func windowWillClose(_ notification: Notification) {

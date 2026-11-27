@@ -908,6 +908,7 @@
     document.body.classList.remove("modal-open");
     S.modalOpen = null;
     if (name === "request") S.requestTransferId = null;
+    document.documentElement.classList.remove("utility-mode");
     postNative("modalClosed");
     const focus = S.focusBeforeModal;
     S.focusBeforeModal = null;
@@ -1709,6 +1710,14 @@
 
   // Native shells use these to drive the desktop shell without a browser URL.
   window.__airshareRefresh = refreshState;
+  window.__airshareOpenUtility = function (kind) {
+    document.documentElement.classList.add("utility-mode");
+    if (kind === "settings") {
+      $("#settings-btn")?.click();
+    } else if (kind === "invite") {
+      $("#invite-btn")?.click();
+    }
+  };
   window.__airshareSelectPeer = function (peerId) {
     const peer = (S.data && S.data.peers || []).find((item) => item.id === peerId && item.online);
     if (!peer) {
