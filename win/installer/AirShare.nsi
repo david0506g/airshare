@@ -131,8 +131,17 @@ Section "AirShare" SEC_MAIN
   ; .NET 10 Desktop Runtime is not bundled. Check it, and install the official
   ; Microsoft runtime on demand. Offline installs fail with a clear instruction.
   DetailPrint "正在检查 .NET 10 Desktop Runtime…"
-  nsExec::ExecToLog '"$WINDIR\SysNative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\Ensure-DotNet.ps1"'
-  Pop $0
+  ; 64-bit PowerShell first. Some Win10 images/shell hooks do not expose
+  ; SysNative; retry with the normal (32-bit) PowerShell. The helper itself
+  ; resolves the real 64-bit Program Files via ProgramW6432.
+  IfFileExists "$WINDIR\SysNative\WindowsPowerShell\v1.0\powershell.exe" 0 dotnet_powershell32
+    nsExec::ExecToLog '"$WINDIR\SysNative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\Ensure-DotNet.ps1"'
+    Pop $0
+    Goto dotnet_powershell_done
+  dotnet_powershell32:
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\Ensure-DotNet.ps1"'
+    Pop $0
+  dotnet_powershell_done:
   Delete "$INSTDIR\Ensure-DotNet.ps1"
   ${If} $0 != 0
     MessageBox MB_ICONSTOP "AirShare 需要 .NET 10 Desktop Runtime（Windows Desktop Runtime 10.x）。$\r$\n$\r$\n自动下载/安装失败。请连接网络后重新运行安装程序，或先手动安装：$\r$\nhttps://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe$\r$\n$\r$\n详细日志：C:\ProgramData\AirShare\install-dotnet.log"
