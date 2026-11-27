@@ -2,7 +2,7 @@
 
 状态：**已实现，交叉构建完成，待真实 Windows 完整验收**（v0.2.0）。原生 C Win32 服务 + .NET 8 WinForms 托盘 + WebView2。目标机器不需要安装 Python、.NET、浏览器或任何命令行工具。
 
-- 目标系统：Windows 10/11 x64
+- 目标系统：Windows 10/11 x64（安装器强制检查 64 位和 Win10 最低版本）
 - 安装：`AirShare-0.2.0-Windows-Setup.exe`（管理员权限）
 - 服务：SCM 服务 `AirShare`，LocalSystem，开机自启，失败自动恢复
 - 托盘：登录启动；收到请求时右下角弹出原生接收对话框（接收默认选中/拒绝/进度/自动关闭），不打开主窗口

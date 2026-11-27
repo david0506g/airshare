@@ -2,6 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "WinVer.nsh"
 
 !ifndef STAGE
   !error "STAGE is required"
@@ -52,6 +53,10 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 Function .onInit
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "AirShare 需要 64 位 Windows。"
+    Abort
+  ${EndIf}
+  ${IfNot} ${AtLeastWin10}
+    MessageBox MB_ICONSTOP "AirShare 需要 Windows 10 或更高版本（64 位）。"
     Abort
   ${EndIf}
   SetRegView 64
