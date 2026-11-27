@@ -128,25 +128,75 @@ Section "AirShare" SEC_MAIN
     ${EndIf}
   ${EndIf}
 
-  ; .NET 10 Desktop Runtime is not bundled. Check it, and install the official
-  ; Microsoft runtime on demand. Offline installs fail with a clear instruction.
+  ; .NET 10 Desktop Runtime is not bundled. Start the helper asynchronously so
+  ; NSIS can poll its progress file and repaint the install page while the
+  ; 60 MB runtime downloads.
   DetailPrint "正在检查 .NET 10 Desktop Runtime…"
-  ; 64-bit PowerShell first. Some Win10 images/shell hooks do not expose
-  ; SysNative; retry with the normal (32-bit) PowerShell. The helper itself
-  ; resolves the real 64-bit Program Files via ProgramW6432.
+  CreateDirectory "$TEMP\AirShare-dotnet"
+  Delete "$TEMP\AirShare-dotnet\install-dotnet.phase"
+  Delete "$TEMP\AirShare-dotnet\install-dotnet.percent"
+  Delete "$TEMP\AirShare-dotnet\install-dotnet.done"
+  SetDetailsView show
+  SetDetailsPrint both
+  ClearErrors
   IfFileExists "$WINDIR\SysNative\WindowsPowerShell\v1.0\powershell.exe" 0 dotnet_powershell32
-    nsExec::ExecToLog '"$WINDIR\SysNative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\Ensure-DotNet.ps1"'
-    Pop $0
-    Goto dotnet_powershell_done
+    Exec '"$WINDIR\SysNative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\Ensure-DotNet.ps1"'
+    Goto dotnet_powershell_started
   dotnet_powershell32:
-    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\Ensure-DotNet.ps1"'
-    Pop $0
-  dotnet_powershell_done:
-  Delete "$INSTDIR\Ensure-DotNet.ps1"
-  ${If} $0 != 0
-    MessageBox MB_ICONSTOP "AirShare 需要 .NET 10 Desktop Runtime（Windows Desktop Runtime 10.x）。$\r$\n$\r$\n自动下载/安装失败。请连接网络后重新运行安装程序，或先手动安装：$\r$\nhttps://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe$\r$\n$\r$\n详细日志：C:\ProgramData\AirShare\install-dotnet.log"
+    Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\Ensure-DotNet.ps1"'
+  dotnet_powershell_started:
+  IfErrors dotnet_start_failed
+
+  StrCpy $R1 0
+  dotnet_wait:
+    Sleep 800
+    IntOp $R1 $R1 + 1
+    IfFileExists "$TEMP\AirShare-dotnet\install-dotnet.done" 0 dotnet_poll
+    Goto dotnet_finished
+  dotnet_poll:
+    IfFileExists "$TEMP\AirShare-dotnet\install-dotnet.phase" 0 dotnet_timeout
+    FileOpen $R2 "$TEMP\AirShare-dotnet\install-dotnet.phase" r
+    FileRead $R2 $R3
+    FileClose $R2
+    FileOpen $R2 "$TEMP\AirShare-dotnet\install-dotnet.percent" r
+    FileRead $R2 $R4
+    FileClose $R2
+    ${If} $R3 == "downloading"
+      DetailPrint "正在下载 .NET 10 Desktop Runtime… $R4%"
+    ${ElseIf} $R3 == "installing"
+      DetailPrint "正在安装 .NET 10 Desktop Runtime…"
+    ${ElseIf} $R3 == "verifying"
+      DetailPrint "正在校验 .NET 10 Desktop Runtime…"
+    ${ElseIf} $R3 == "checking"
+      DetailPrint "正在检查 .NET 10 Desktop Runtime…"
+    ${EndIf}
+  dotnet_timeout:
+    ${If} $R1 > 1500
+      SetDetailsPrint both
+      MessageBox MB_ICONSTOP "下载/安装 .NET 10 Desktop Runtime 超时。请检查网络后重试，或手动安装：$\r$\nhttps://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe$\r$\n$\r$\n详细日志：C:\ProgramData\AirShare\install-dotnet.log"
+      Abort
+    ${EndIf}
+    Goto dotnet_wait
+
+  dotnet_finished:
+    SetDetailsPrint both
+    FileOpen $R2 "$TEMP\AirShare-dotnet\install-dotnet.done" r
+    FileRead $R2 $R0
+    FileClose $R2
+    Delete "$INSTDIR\Ensure-DotNet.ps1"
+    ${If} $R0 != 0
+      MessageBox MB_ICONSTOP "AirShare 需要 .NET 10 Desktop Runtime（Windows Desktop Runtime 10.x）。$\r$\n$\r$\n自动下载/安装失败。请连接网络后重新运行安装程序，或先手动安装：$\r$\nhttps://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe$\r$\n$\r$\n详细日志：C:\ProgramData\AirShare\install-dotnet.log"
+      Abort
+    ${EndIf}
+    Goto dotnet_ready
+
+  dotnet_start_failed:
+    SetDetailsPrint both
+    Delete "$INSTDIR\Ensure-DotNet.ps1"
+    MessageBox MB_ICONSTOP "无法启动 PowerShell 来安装 .NET 10 Desktop Runtime。请手动安装：$\r$\nhttps://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe"
     Abort
-  ${EndIf}
+
+  dotnet_ready:
 
   ; True Windows service, local system account, automatic startup.
   DetailPrint "正在注册 AirShare 后台服务..."
