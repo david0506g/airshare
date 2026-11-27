@@ -1,6 +1,6 @@
 # AirShare for Windows
 
-状态：**已实现，交叉构建完成，待真实 Windows 完整验收**（v0.2.0）。原生 C Win32 服务 + .NET 10 WinForms 托盘 + WebView2。安装包不内置 .NET；缺少 .NET 10 Desktop Runtime 时由安装器自动下载安装。
+状态：**已实现，交叉构建完成，待真实 Windows 完整验收**（v0.2.0）。原生 C Win32 服务 + 原生 .NET Framework 4.8 WinForms 托盘（无 WebView2）。目标机使用 Windows 10/11 自带的 .NET Framework 4.8，不下载 .NET 运行时。
 
 - 目标系统：Windows 10/11 x64（安装器强制检查 64 位和 Win10 最低版本）
 - 安装：`AirShare-0.2.0-Windows-Setup.exe`（管理员权限）
@@ -13,7 +13,7 @@
 ## 架构
 
 ```text
-AirShareTray.exe (WinForms/WebView2, 用户会话)
+AirShareTray.exe (原生 WinForms, 用户会话)
         │ HTTP 127.0.0.1:47824
 AirShareService.exe (原生 C, Session 0, LocalSystem)
         │ CreateProcess
@@ -25,7 +25,7 @@ pythonw.exe -m airshare --service-mode --home ProgramData --downloads Public
 - 隐身模式：托盘菜单项“隐身”无括号；停止 UDP 广播并发送 bye；仍可主动发送，收到的请求会被拒绝。
 - 发送窗口只保留“发送文件 给 设备名 → 拖拽区 → 传输进度”；没有顶栏、设备列表、留言、发送按钮和最近传输。拖入/选择文件即发送；目标设备离线时窗口自动关闭。
 - 设置弹窗集中管理：设备名、隐身、随系统启动、接收文件夹、后台日志、手机加入。
-- 没有“打开 AirShare”或“重新连接界面”；启动只进托盘。
+- 没有“打开程序”或“重新连接界面”；启动只进托盘。
 - 托盘独立轮询 `/api/state`：发现 pending 请求时，在右下角弹出原生小对话框；接收默认选中，可拒绝，接收后显示进度并在完成时自动关闭。主窗口不打开，WebView 中的接收确认弹窗也被抑制。
 - 从托盘菜单“退出托盘”会停止本机提醒（服务仍继续接收）；建议只关闭窗口。
 
@@ -40,16 +40,9 @@ pythonw.exe -m airshare --service-mode --home ProgramData --downloads Public
 5. 创建桌面/开始菜单快捷方式和卸载项；
 6. 写入当前用户登录启动托盘。
 
-WebView2 缺失时，安装器会运行 Microsoft 官方 bootstrapper 安装；Windows 11 通常已内置。
+Windows 10/11 自带 .NET Framework 4.8；安装器会检查该版本，缺失时提示手动安装。**不安装 WebView2，也不下载 .NET 运行时**，因此没有界面引擎和运行时安装进度问题。
 
-安装器每次都会运行 Microsoft 官方 WebView2 引导程序（非静默，会显示 Microsoft 自己的下载进度），并检查运行时注册；界面初始化失败会写入 `C:\ProgramData\AirShare\airshare.log`。
-
-安装器会检查 `Microsoft.WindowsDesktop.App` 10.x：
-- 已存在则直接继续；
-- 缺失则从 Microsoft 官方地址下载 .NET 10 Desktop Runtime，校验签名并静默安装；
-- 下载/安装失败会中止安装并给出下载地址。**离线机器需要预先安装 .NET 10 Desktop Runtime。**
-
-因此安装包不再携带 140 MB 左右的 .NET 运行时，Windows 安装包会明显变小。
+主界面是原生 WinForms：发送窗口、设置窗口、二维码窗口和接收对话框都不经过浏览器。二维码由本机后台生成 PNG，托盘只负责显示。
 
 ## 构建
 
@@ -60,7 +53,7 @@ DOTNET=/path/to/dotnet ./win/scripts/build-installer.sh
 
 构建机需要：
 
-- .NET 10 SDK（`dotnet publish` 交叉发布 win-x64，framework-dependent）
+- .NET SDK（编译 net48 参考程序集）
 - MinGW-w64（`x86_64-w64-mingw32-gcc` / `windres`）
 - NSIS（`makensis`）
 - 仓库 `win/vendor/python-3.13.17-embed-amd64.zip`
@@ -70,14 +63,14 @@ DOTNET=/path/to/dotnet ./win/scripts/build-installer.sh
 ```text
 service/AirShareService.c   原生 C Win32 SCM 服务包装器
 service/service.rc          服务版本/icon 资源
-tray/*.cs                   WinForms 托盘、WebView2、接收轮询
+tray/*.cs                   原生 WinForms 托盘、发送页、设置、二维码、接收轮询
 
 tray/IncomingDialog.cs      右下角原生接收对话框（接收/拒绝、进度、自动关闭）
-tray/AirShareTray.csproj    .NET 10 Windows Desktop 项目（框架依赖）
+tray/AirShareTray.csproj    .NET Framework 4.8 WinForms 项目
 installer/AirShare.nsi      NSIS 安装/卸载脚本
 installer/AirShare.ico
-licenses/                   .NET / WebView2 许可证
-vendor/                     Python embed、WebView2 bootstrapper
+licenses/                   Python / QR 许可证
+vendor/                     Python embed
 scripts/build-installer.sh
 ```
 
@@ -86,7 +79,7 @@ scripts/build-installer.sh
 ## 已知限制
 
 - Windows 包由 macOS 交叉构建；尚未在真实 Windows 上执行完整安装验收。
-- 首次安装若缺少 .NET 10 Desktop Runtime，需要联网自动下载；完全离线环境请先手动安装运行时。
+- 极旧的 Windows 10 若没有 .NET Framework 4.8，需要先安装系统框架。
 - 没有商业代码签名证书；SmartScreen 可能提示未知发布者。
-- WebView2 是 Windows 系统界面组件；完全离线且缺少 WebView2 的机器需要预先分发运行时。
+- 没有 WebView2、没有 .NET 运行时下载。
 - 接收提醒依赖托盘进程；完全退出托盘后不会弹提醒。

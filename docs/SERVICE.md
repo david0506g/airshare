@@ -75,13 +75,13 @@ rm -rf "$HOME/Library/Application Support/AirShare/backend"
 
 ### 安装内容
 
-Windows 安装包自带 Python 3.13 嵌入运行时，**不内置 .NET 运行时**；安装器会检查 .NET 10 Desktop Runtime，缺失时从 Microsoft 官方地址下载并静默安装。目标电脑不需要手工装 Python/.NET/命令行。
+Windows 安装包自带 Python 3.13 嵌入运行时；托盘使用 Windows 10/11 自带的 .NET Framework 4.8，**不使用 WebView2，也不下载 .NET 运行时**。目标电脑不需要手工装 Python/WebView2/额外 .NET。
 
 | 内容 | 路径 |
 | --- | --- |
 | 程序目录 | `C:\Program Files\AirShare\` |
 | 原生服务包装器 | `C:\Program Files\AirShare\service\AirShareService.exe` |
-| 托盘程序/WinForms + WebView2 | `C:\Program Files\AirShare\tray\AirShareTray.exe` |
+| 托盘程序/原生 WinForms | `C:\Program Files\AirShare\tray\AirShareTray.exe` |
 | 自带 Python 运行时 | `C:\Program Files\AirShare\runtime\pythonw.exe` |
 | 配置/历史/日志 | `C:\ProgramData\AirShare\` |
 | 接收的文件 | `C:\Users\Public\AirShare\` |
@@ -128,17 +128,17 @@ pythonw.exe -m airshare --no-browser --service-mode \
 
 ### 托盘界面
 
-托盘程序 `AirShareTray.exe` 是 .NET 10 WinForms 原生程序（framework-dependent）：
+托盘程序 `AirShareTray.exe` 是原生 .NET Framework 4.8 WinForms 程序：
 
 - 使用 `NotifyIcon` 常驻任务栏；
-- 使用 Microsoft Edge WebView2 控件承载同一套 AirShare UI；
+- 发送窗口、设置、二维码窗口和接收对话框都是原生 WinForms 控件，不使用 WebView2；
 - 关闭主窗口只是隐藏到托盘，后台服务继续；
 - 托盘菜单：状态、隐身、附近设备（动态列出“发送给…”）、设置、手机加入、退出；
 - 托盘轮询到新的待确认请求时，只弹出右下角原生接收对话框并播放提示音，不打开主窗口；
 - 退出托盘只退出界面，不停止 Windows 服务；
 - 安装器写入当前用户 Run 键，登录时自动启动托盘；可在设置弹窗的“随系统启动”里关闭。
 
-WebView2 是 Windows 的应用界面组件，不是打开外部 Edge/Chrome 浏览器。Windows 11 和大多数 Windows 10 已自带；安装器在缺失时会运行 Microsoft 的 WebView2 引导安装程序。若公司完全离线且没有 WebView2，需要预先分发 WebView2 Runtime。
+二维码由本机 Python 后台生成 PNG，原生二维码窗口显示；不需要 Edge/Chrome/WebView2。
 
 ### 接收对话框
 
@@ -196,7 +196,7 @@ C:\Program Files\AirShare\runtime\pythonw.exe
 界面是一套本地 Web UI，但两个桌面端都是原生外壳：
 
 - macOS：Swift/AppKit 窗口 + `WKWebView`，Dock 图标、原生菜单栏、菜单栏状态项、服务控制；
-- Windows：.NET WinForms 原生托盘程序 + `WebView2` 控件，任务栏托盘、原生窗口、服务控制；
+- Windows：原生 .NET Framework 4.8 WinForms 托盘程序，任务栏托盘、原生发送/设置/二维码/接收窗口、服务控制；
 - 真正的文件传输、发现、接收确认和磁盘写入都在后台服务中完成。
 
 这样同一套界面可以同时服务桌面和手机，同时保留原生外壳、后台服务、开机启动和崩溃恢复。手机通过浏览器加入，不需要安装 App。Windows 不会打开外部 Edge/Chrome 窗口，也不使用 Electron。

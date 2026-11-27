@@ -1,618 +1,666 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
-using System.Media;
-using System.Net.Http;
-using System.Runtime.InteropServices;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace AirShareTray
 {
     internal sealed class MainForm : Form
     {
-        private sealed record PeerMenuEntry(string Id, string Name, string Platform);
+        private const string DisplayName = "纸飞机";
+        private sealed class PeerEntry
+        {
+            public string Id = "";
+            public string Name = "";
+            public string Platform = "";
+        }
 
-        private const string AppTitle = "AirShare";
-        private readonly bool _startHidden;
-        private readonly WebView2 _webView;
+        private sealed class LocalFile
+        {
+            public string Path = "";
+            public string Name = "";
+            public string RelativePath = "";
+            public long Size;
+        }
+
+        private readonly CoreClient _client = new CoreClient();
         private readonly NotifyIcon _notifyIcon;
         private readonly ContextMenuStrip _trayMenu;
-        private readonly ToolStripMenuItem _statusMenuItem;
-        private readonly ToolStripMenuItem _hiddenMenuItem;
+        private readonly ToolStripMenuItem _statusItem;
+        private readonly ToolStripMenuItem _hiddenItem;
         private readonly ToolStripMenuItem _devicesHeader;
-        private readonly List<ToolStripMenuItem> _deviceMenuItems = new();
+        private readonly ToolStripMenuItem _settingsItem;
+        private readonly ToolStripMenuItem _inviteItem;
+        private readonly List<ToolStripMenuItem> _deviceItems = new List<ToolStripMenuItem>();
+        private readonly System.Windows.Forms.Timer _stateTimer;
         private readonly System.Windows.Forms.Timer _healthTimer;
         private readonly System.Windows.Forms.Timer _incomingTimer;
-        private readonly HashSet<string> _alertedIncoming = new(StringComparer.Ordinal);
-        private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(1.2) };
+        private readonly HashSet<string> _alertedIncoming = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<LocalFile> _outgoingFiles = new List<LocalFile>();
+        private readonly Label _titleLabel;
+        private readonly Label _targetLabel;
+        private readonly Panel _dropPanel;
+        private readonly Label _dropTitle;
+        private readonly LinkLabel _pickFiles;
+        private readonly LinkLabel _pickFolder;
+        private readonly Label _statusLabel;
+        private readonly Label _detailLabel;
+        private readonly ProgressBar _progress;
+        private readonly Label _hintLabel;
         private readonly string _dataDir;
         private readonly string _downloadsDir;
-        private readonly string _settingsPath;
         private readonly string _logPath;
-        private readonly EventWaitHandle _activateEvent;
-        private bool _quitting;
-        private bool _webViewReady;
-        private bool _initialConnectDone;
-        private bool _serviceOnline;
-        private bool _closeHintShown;
-        private bool _incomingPollBusy;
-        private bool _webViewInitializing;
+        private readonly string _settingsPath;
+
+        private List<PeerEntry> _peers = new List<PeerEntry>();
+        private IncomingDialog _incomingDialog;
         private bool _hidden;
-        private IncomingDialog? _incomingDialog;
-        private List<PeerMenuEntry> _onlinePeers = new();
-        private string? _pendingPeerId;
-        private string? _activeSendPeerId;
-        private string _baseUrl = "http://127.0.0.1:47824/";
-        private string _lastNavigatedUrl = "";
+        private bool _serviceOnline;
+        private bool _quitting;
+        private bool _polling;
+        private bool _sending;
+        private bool _uploading;
+        private bool _uploadStarted;
+        private string _activePeerId;
+        private string _activePeerName;
+        private string _outgoingId;
 
         public MainForm(string[] args)
         {
-            _startHidden = true;
-
             var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
             _dataDir = Path.Combine(programData, "AirShare");
             var publicDir = Environment.GetEnvironmentVariable("PUBLIC") ?? @"C:\Users\Public";
             _downloadsDir = Path.Combine(publicDir, "AirShare");
             _settingsPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "AirShare",
-                "tray-settings.json");
+                "AirShare", "tray-settings.json");
             _logPath = Path.Combine(_dataDir, "airshare.log");
+            Directory.CreateDirectory(_dataDir);
 
-            Text = AppTitle;
-            ClientSize = new Size(640, 540);
-            MinimumSize = new Size(620, 500);
+            Text = DisplayName;
+            ClientSize = new Size(640, 400);
+            MinimumSize = new Size(620, 380);
+            MaximumSize = new Size(900, 560);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(244, 240, 230);
+            Font = new Font("Microsoft YaHei UI", 9f);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
-            ShowInTaskbar = true;
-            try { _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\AirShareTray.Activate"); }
-            catch { _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset); }
 
-            _webView = new WebView2 { Dock = DockStyle.Fill };
-            Controls.Add(_webView);
-
-            _notifyIcon = new NotifyIcon
+            _titleLabel = new Label
             {
-                Icon = Icon,
-                Text = "AirShare 文件传输",
-                Visible = true
+                Text = "发送文件",
+                Font = new Font("Microsoft YaHei UI", 21f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(21, 42, 36),
+                AutoSize = true,
+                Location = new Point(24, 18)
             };
+            _targetLabel = new Label
+            {
+                Text = "",
+                Font = new Font("Microsoft YaHei UI", 11.5f),
+                ForeColor = Color.FromArgb(105, 120, 112),
+                AutoSize = true,
+                Location = new Point(154, 31)
+            };
+            Controls.Add(_titleLabel);
+            Controls.Add(_targetLabel);
+
+            _dropPanel = new Panel
+            {
+                Location = new Point(24, 76),
+                Size = new Size(592, 190),
+                BackColor = Color.FromArgb(251, 248, 240),
+                AllowDrop = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            _dropPanel.Paint += PaintDropPanel;
+            _dropPanel.Click += (_, _) => ChooseFiles();
+            _dropPanel.DragEnter += DropDragEnter;
+            _dropPanel.DragOver += DropDragEnter;
+            _dropPanel.DragLeave += (_, _) => SetDropHighlight(false);
+            _dropPanel.DragDrop += DropFiles;
+            Controls.Add(_dropPanel);
+
+            _dropTitle = new Label
+            {
+                Text = "把文件放在这里",
+                Font = new Font("Microsoft YaHei UI", 18f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(21, 42, 36),
+                AutoSize = false,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Location = new Point(12, 46),
+                Size = new Size(568, 36),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            _dropTitle.Click += (_, _) => ChooseFiles();
+            AddDropSurface(_dropTitle);
+
+            _pickFiles = new LinkLabel
+            {
+                Text = "选择文件",
+                Font = new Font("Microsoft YaHei UI", 10f),
+                LinkColor = Color.FromArgb(198, 82, 49),
+                ActiveLinkColor = Color.FromArgb(165, 58, 32),
+                AutoSize = true,
+                Location = new Point(228, 96)
+            };
+            _pickFiles.LinkClicked += (_, _) => ChooseFiles();
+            AddDropSurface(_pickFiles);
+
+            var dot = new Label
+            {
+                Text = "·",
+                Font = new Font("Microsoft YaHei UI", 10f),
+                ForeColor = Color.FromArgb(150, 155, 146),
+                AutoSize = true,
+                Location = new Point(309, 95)
+            };
+            _dropPanel.Controls.Add(dot);
+
+            _pickFolder = new LinkLabel
+            {
+                Text = "选择文件夹",
+                Font = new Font("Microsoft YaHei UI", 10f),
+                LinkColor = Color.FromArgb(198, 82, 49),
+                ActiveLinkColor = Color.FromArgb(165, 58, 32),
+                AutoSize = true,
+                Location = new Point(327, 96)
+            };
+            _pickFolder.LinkClicked += (_, _) => ChooseFolder();
+            AddDropSurface(_pickFolder);
+
+            var note = new Label
+            {
+                Text = "支持多选与整个文件夹 · 单次最多 500 个文件",
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                ForeColor = Color.FromArgb(133, 145, 136),
+                AutoSize = false,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Location = new Point(12, 126),
+                Size = new Size(568, 22),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            note.Click += (_, _) => ChooseFiles();
+            AddDropSurface(note);
+
+            _statusLabel = new Label
+            {
+                Text = "",
+                Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(21, 42, 36),
+                AutoSize = false,
+                Location = new Point(24, 284),
+                Size = new Size(592, 24),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            _detailLabel = new Label
+            {
+                Text = "",
+                Font = new Font("Microsoft YaHei UI", 9f),
+                ForeColor = Color.FromArgb(105, 120, 112),
+                AutoSize = false,
+                Location = new Point(24, 306),
+                Size = new Size(592, 20),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            _progress = new ProgressBar
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Location = new Point(24, 330),
+                Size = new Size(592, 8),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Visible = false
+            };
+            _hintLabel = new Label
+            {
+                Text = "选好设备后，拖入文件即自动发送",
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                ForeColor = Color.FromArgb(133, 145, 136),
+                AutoSize = false,
+                Location = new Point(24, 350),
+                Size = new Size(592, 20),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            Controls.Add(_statusLabel);
+            Controls.Add(_detailLabel);
+            Controls.Add(_progress);
+            Controls.Add(_hintLabel);
+
             _trayMenu = new ContextMenuStrip();
-            _statusMenuItem = new ToolStripMenuItem("后台服务：正在连接…") { Enabled = false };
-            _trayMenu.Items.Add(_statusMenuItem);
-            _hiddenMenuItem = new ToolStripMenuItem("隐身");
-            _hiddenMenuItem.Click += async (_, _) => await ToggleHiddenAsync();
-            _trayMenu.Items.Add(_hiddenMenuItem);
+            _statusItem = new ToolStripMenuItem("后台服务：正在连接…") { Enabled = false };
+            _trayMenu.Items.Add(_statusItem);
+            _hiddenItem = new ToolStripMenuItem("隐身");
+            _hiddenItem.Click += async (_, _) => await ToggleHiddenAsync();
+            _trayMenu.Items.Add(_hiddenItem);
             _trayMenu.Items.Add(new ToolStripSeparator());
             _devicesHeader = new ToolStripMenuItem("附近设备") { Enabled = false };
             _trayMenu.Items.Add(_devicesHeader);
             _trayMenu.Items.Add(new ToolStripSeparator());
-            var settingsItem = new ToolStripMenuItem("设置…");
-            settingsItem.Click += async (_, _) => await OpenWebModalFromTray("#settings-btn");
-            _trayMenu.Items.Add(settingsItem);
-            var inviteItem = new ToolStripMenuItem("手机扫码…");
-            inviteItem.Click += async (_, _) => await OpenWebModalFromTray("#invite-btn");
-            _trayMenu.Items.Add(inviteItem);
+            _settingsItem = new ToolStripMenuItem("设置…");
+            _settingsItem.Click += (_, _) => OpenSettings();
+            _trayMenu.Items.Add(_settingsItem);
+            _inviteItem = new ToolStripMenuItem("手机扫码…");
+            _inviteItem.Click += (_, _) => OpenInvite();
+            _trayMenu.Items.Add(_inviteItem);
             _trayMenu.Items.Add(new ToolStripSeparator());
             _trayMenu.Items.Add(new ToolStripMenuItem("退出托盘（后台服务继续运行）", null, (_, _) => QuitTray()));
-            RebuildDeviceMenu();
-            _notifyIcon.ContextMenuStrip = _trayMenu;
 
-            _healthTimer = new System.Windows.Forms.Timer { Interval = 5000 };
-            _healthTimer.Tick += async (_, _) => await CheckHealthAsync();
-            _healthTimer.Start();
-
-            _incomingTimer = new System.Windows.Forms.Timer { Interval = 1800 };
-            _incomingTimer.Tick += async (_, _) => await CheckIncomingAsync();
-            _incomingTimer.Start();
-
-            FormClosing += OnFormClosing;
-            Resize += OnResize;
-            Shown += async (_, _) =>
+            _notifyIcon = new NotifyIcon
             {
-                EnsureInitialAutoStart();
-                if (_startHidden)
-                {
-                    BeginInvoke(new Action(() => HideToTray(showHint: false)));
-                }
-                await InitializeWebViewAsync();
+                Icon = Icon,
+                Text = DisplayName,
+                Visible = true,
+                ContextMenuStrip = _trayMenu
             };
 
-            ThreadPool.RegisterWaitForSingleObject(
-                _activateEvent,
-                (_, timedOut) =>
-                {
-                    if (!timedOut && !IsDisposed)
-                    {
-                        try { BeginInvoke(new Action(async () => await OpenWebModalFromTray("#settings-btn"))); } catch { }
-                    }
-                },
-                null,
-                Timeout.Infinite,
-                false);
+            _stateTimer = new System.Windows.Forms.Timer { Interval = 900 };
+            _stateTimer.Tick += async (_, _) => await PollStateAsync();
+            _healthTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+            _healthTimer.Tick += async (_, _) => await CheckHealthAsync();
+            _incomingTimer = new System.Windows.Forms.Timer { Interval = 1800 };
+            _incomingTimer.Tick += async (_, _) => await PollIncomingAsync();
+
+            Shown += (_, _) =>
+            {
+                EnsureInitialAutoStart();
+                BeginInvoke(new Action(() => HideToTray()));
+                _stateTimer.Start();
+                _healthTimer.Start();
+                _incomingTimer.Start();
+                _ = CheckHealthAsync();
+            };
+            FormClosing += OnFormClosing;
+            Resize += (_, _) =>
+            {
+                if (WindowState == FormWindowState.Minimized && !_quitting) HideToTray();
+            };
+            RebuildDeviceMenu();
         }
 
-        private void LogWebViewInfo(string message)
+        private void AddDropSurface(Control control)
+        {
+            control.AllowDrop = true;
+            control.DragEnter += DropDragEnter;
+            control.DragOver += DropDragEnter;
+            control.DragDrop += DropFiles;
+            _dropPanel.Controls.Add(control);
+        }
+
+        private void PaintDropPanel(object sender, PaintEventArgs e)
+        {
+            using var pen = new Pen(Color.FromArgb(171, 184, 172), 1.2f)
+            {
+                DashStyle = DashStyle.Dash
+            };
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.DrawRectangle(pen, 1, 1, _dropPanel.Width - 2, _dropPanel.Height - 2);
+        }
+
+        private void SetDropHighlight(bool active)
+        {
+            var color = active ? Color.FromArgb(255, 246, 234) : Color.FromArgb(251, 248, 240);
+            _dropPanel.BackColor = color;
+            foreach (Control child in _dropPanel.Controls) child.BackColor = color;
+            _dropPanel.Invalidate();
+        }
+
+        private void DropDragEnter(object sender, DragEventArgs e)
+        {
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effect = DragDropEffects.Copy;
+                SetDropHighlight(true);
+            }
+            else
+            {
+                e.Effect = DragDropEffects.None;
+            }
+        }
+
+        private void DropFiles(object sender, DragEventArgs e)
+        {
+            SetDropHighlight(false);
+            if (e.Data == null || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (paths == null || paths.Length == 0) return;
+            var files = new List<LocalFile>();
+            foreach (var path in paths)
+            {
+                if (files.Count >= 500) break;
+                if (Directory.Exists(path)) AddDirectory(path, Path.GetFileName(path), files);
+                else if (File.Exists(path)) AddFile(path, Path.GetFileName(path), files);
+            }
+            if (files.Count > 0) _ = SendFilesAsync(files);
+        }
+
+        private void AddDirectory(string path, string relative, List<LocalFile> output)
+        {
+            if (output.Count >= 500) return;
+            var name = string.IsNullOrWhiteSpace(relative) ? Path.GetFileName(path) : relative;
+            try
+            {
+                foreach (var file in Directory.GetFiles(path))
+                {
+                    if (output.Count >= 500) return;
+                    AddFile(file, name + "/" + Path.GetFileName(file), output);
+                }
+                foreach (var directory in Directory.GetDirectories(path))
+                {
+                    if (output.Count >= 500) return;
+                    AddDirectory(directory, name + "/" + Path.GetFileName(directory), output);
+                }
+            }
+            catch
+            {
+                ShowStatus("读取文件夹失败", "有些文件无法访问。");
+            }
+        }
+
+        private void AddFile(string path, string relative, List<LocalFile> output)
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
-                File.AppendAllText(_logPath, $"[{DateTime.Now:O}] {message}\n");
+                var info = new FileInfo(path);
+                output.Add(new LocalFile
+                {
+                    Path = path,
+                    Name = info.Name,
+                    RelativePath = relative.Replace('\\', '/'),
+                    Size = info.Length
+                });
             }
             catch { }
         }
 
-        private void LogWebViewFailure(string context, Exception error)
+        private void ChooseFiles()
         {
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
-                File.AppendAllText(_logPath, $"[{DateTime.Now:O}] WebView2 {context} failed: {error}\n");
-            }
-            catch { }
+            using var dialog = new OpenFileDialog { Multiselect = true, Title = "选择要发送的文件" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            var files = dialog.FileNames.Select(path => new FileInfo(path)).Where(info => info.Exists)
+                .Select(info => new LocalFile { Path = info.FullName, Name = info.Name, RelativePath = info.Name, Size = info.Length })
+                .ToList();
+            if (files.Count > 0) _ = SendFilesAsync(files);
         }
 
-        private async Task InitializeWebViewAsync()
+        private void ChooseFolder()
         {
-            if (_webViewReady || _webViewInitializing) return;
-            _webViewInitializing = true;
+            using var dialog = new FolderBrowserDialog { Description = "选择要发送的文件夹" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            var files = new List<LocalFile>();
+            AddDirectory(dialog.SelectedPath, Path.GetFileName(dialog.SelectedPath.TrimEnd(Path.DirectorySeparatorChar)), files);
+            if (files.Count > 0) _ = SendFilesAsync(files);
+        }
+
+        private void ShowForPeer(PeerEntry peer)
+        {
+            _activePeerId = peer.Id;
+            _activePeerName = peer.Name;
+            _outgoingId = null;
+            _outgoingFiles.Clear();
+            _sending = false;
+            _uploading = false;
+            _uploadStarted = false;
+            _targetLabel.Text = "给 " + peer.Name;
+            _targetLabel.Visible = true;
+            _progress.Visible = false;
+            SetStatus("", "");
+            _hintLabel.Text = "拖入文件，或选择文件后自动发送";
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Show();
+            Activate();
+            BringToFront();
+            Invalidate(true);
+        }
+
+        private async Task SendFilesAsync(List<LocalFile> files)
+        {
+            if (string.IsNullOrEmpty(_activePeerId)) return;
+            if (_sending || _uploading || !_serviceOnline)
+            {
+                ShowStatus("正在准备发送", "等上一项结束后再发送新的文件。");
+                return;
+            }
+            _sending = true;
+            _outgoingFiles.Clear();
+            _outgoingFiles.AddRange(files);
+            _outgoingId = null;
+            _uploadStarted = false;
+            _progress.Visible = true;
+            _progress.Style = ProgressBarStyle.Marquee;
+            _progress.MarqueeAnimationSpeed = 28;
+            SetStatus("正在联系 " + _activePeerName + "…", formatCount(files));
+            _hintLabel.Text = "等待对方在屏幕上确认接收";
             try
             {
-                string? webViewVersion = null;
-                try
+                var manifest = files.Select(file => new Dictionary<string, object>
                 {
-                    webViewVersion = CoreWebView2Environment.GetAvailableBrowserVersionString();
-                }
-                catch (Exception ex)
+                    ["name"] = file.Name,
+                    ["relative_path"] = file.RelativePath,
+                    ["size"] = file.Size
+                }).ToList();
+                var payload = new Dictionary<string, object>
                 {
-                    LogWebViewFailure("GetAvailableBrowserVersionString", ex);
-                }
-                if (string.IsNullOrWhiteSpace(webViewVersion))
+                    ["peer_id"] = _activePeerId,
+                    ["files"] = manifest
+                };
+                var result = await _client.PostJsonAsync("api/outbox", payload);
+                if (result.ValueKind == JsonValueKind.Object &&
+                    result.TryGetProperty("id", out var idElement))
                 {
-                    ShowErrorPage(
-                        "未找到 Microsoft Edge WebView2 Runtime。AirShare 的界面需要它。\n\n" +
-                        "请安装 WebView2 Runtime 后重新打开 AirShare：\n" +
-                        "https://go.microsoft.com/fwlink/p/?LinkId=2124703\n\n" +
-                        "也可以重新运行 AirShare 安装程序自动安装。");
-                    return;
+                    _outgoingId = idElement.GetString();
                 }
-                LogWebViewInfo($"WebView2 Runtime {webViewVersion}");
+                _progress.Style = ProgressBarStyle.Marquee;
+                SetStatus("等待 " + _activePeerName + " 接收…", formatCount(files));
+            }
+            catch (Exception error)
+            {
+                _sending = false;
+                _progress.Visible = false;
+                SetStatus("发送失败", error.Message);
+                _hintLabel.Text = "可以稍后重试，或从菜单选择设备重新发送";
+            }
+        }
 
-                var webViewData = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "AirShare", "WebView2");
-                Directory.CreateDirectory(webViewData);
-                var environment = await CoreWebView2Environment.CreateAsync(null, webViewData);
-                await _webView.EnsureCoreWebView2Async(environment);
-                _webViewReady = true;
-                _webView.CoreWebView2.WebMessageReceived += (_, e) => HandleWebMessage(e.WebMessageAsJson);
-                _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
-                _webView.CoreWebView2.Settings.AreDevToolsEnabled = false;
-                _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
-                _webView.CoreWebView2.NewWindowRequested += (_, e) =>
+        private string formatCount(List<LocalFile> files)
+        {
+            long total = files.Sum(file => file.Size);
+            return files.Count + " 个文件 · " + FormatBytes(total);
+        }
+
+        private async Task UploadFilesAsync()
+        {
+            if (_uploading || _uploadStarted || string.IsNullOrEmpty(_outgoingId) || _outgoingFiles.Count == 0)
+                return;
+            _uploadStarted = true;
+            _uploading = true;
+            _sending = true;
+            _progress.Style = ProgressBarStyle.Continuous;
+            _progress.MarqueeAnimationSpeed = 0;
+            _progress.Value = 0;
+            long total = _outgoingFiles.Sum(file => file.Size);
+            long completedBefore = 0;
+            try
+            {
+                for (var index = 0; index < _outgoingFiles.Count; index++)
                 {
-                    e.Handled = true;
-                    OpenExternal(e.Uri);
-                };
-                _webView.CoreWebView2.NavigationStarting += (_, e) =>
-                {
-                    if (!IsLocalUri(e.Uri))
+                    var file = _outgoingFiles[index];
+                    var before = completedBefore;
+                    var progress = new Progress<long>(sent =>
                     {
-                        e.Cancel = true;
-                        OpenExternal(e.Uri);
-                    }
-                };
-                _webView.CoreWebView2.ProcessFailed += (_, _) =>
-                {
-                    _webViewReady = false;
-                    SetStatus("后台服务：界面已断开，正在恢复…", false);
-                    BeginInvoke(new Action(async () => await InitializeWebViewAsync()));
-                };
-                await CheckHealthAsync(force: true);
-                if (!_serviceOnline)
-                {
-                    ShowConnectingPage();
-                    await ConnectUntilReadyAsync(40);
+                        var completed = before + sent;
+                        var percent = total <= 0 ? 0 : (int)Math.Min(100, completed * 100 / total);
+                        _progress.Value = Math.Max(0, Math.Min(100, percent));
+                        _detailLabel.Text = FormatBytes(completed) + " / " + FormatBytes(total);
+                    });
+                    await _client.UploadFileAsync(_outgoingId, index, file.Path, progress, CancellationToken.None);
+                    completedBefore += file.Size;
                 }
+                SetStatus("正在送达…", "文件已上传，等待对方完成接收");
+                _hintLabel.Text = "" + _activePeerName + " 接收完成后会显示已送达";
             }
-            catch (WebView2RuntimeNotFoundException ex)
+            catch (Exception error)
             {
-                LogWebViewFailure("EnsureCoreWebView2Async", ex);
-                ShowErrorPage(
-                    "未找到 Microsoft Edge WebView2 Runtime。请重新运行 AirShare 安装程序自动安装，或手动安装后重试：\n" +
-                    "https://go.microsoft.com/fwlink/p/?LinkId=2124703");
-            }
-            catch (Exception ex)
-            {
-                LogWebViewFailure("InitializeWebViewAsync", ex);
-                ShowErrorPage(
-                    "界面引擎初始化失败：" + ex.Message + "\n\n" +
-                    "详细错误已写入后台日志。若提示缺少 WebView2，请安装后重试：\n" +
-                    "https://go.microsoft.com/fwlink/p/?LinkId=2124703");
+                _sending = false;
+                SetStatus("发送中断", error.Message);
+                _hintLabel.Text = "可以重新选择设备再发送";
             }
             finally
             {
-                _webViewInitializing = false;
+                _uploading = false;
             }
         }
 
-        private async Task ConnectUntilReadyAsync(int attempts)
+        private async Task PollStateAsync()
         {
-            for (int i = 0; i < attempts; i++)
-            {
-                if (await CheckHealthAsync(force: true))
-                {
-                    NavigateToApp();
-                    return;
-                }
-                await Task.Delay(500);
-            }
-            ShowErrorPage("后台服务没有在 20 秒内响应。它可能仍在启动，或服务安装失败。请查看日志，或重新运行安装程序。");
-        }
-
-        private async Task<bool> CheckHealthAsync(bool force = false)
-        {
+            if (_polling || _quitting) return;
+            _polling = true;
             try
             {
-                var ports = new System.Collections.Generic.List<int>();
-                var runtimeFile = Path.Combine(_dataDir, "runtime.json");
-                if (File.Exists(runtimeFile))
+                if (!_serviceOnline) return;
+                var state = await _client.GetStateAsync();
+                var peers = new List<PeerEntry>();
+                if (state.TryGetProperty("peers", out var peerArray) && peerArray.ValueKind == JsonValueKind.Array)
                 {
-                    try
+                    foreach (var peer in peerArray.EnumerateArray())
                     {
-                        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(runtimeFile));
-                        if (document.RootElement.TryGetProperty("port", out var portElement) && portElement.TryGetInt32(out var port) && port > 0)
+                        if (!peer.TryGetProperty("online", out var online) || online.ValueKind != JsonValueKind.True) continue;
+                        peers.Add(new PeerEntry
                         {
-                            ports.Add(port);
+                            Id = peer.TryGetProperty("id", out var id) ? (id.GetString() ?? "") : "",
+                            Name = peer.TryGetProperty("name", out var name) ? (name.GetString() ?? "附近的设备") : "附近的设备",
+                            Platform = peer.TryGetProperty("platform", out var platform) ? (platform.GetString() ?? "") : ""
+                        });
+                    }
+                }
+                _peers = peers;
+                if (state.TryGetProperty("device", out var device) &&
+                    device.TryGetProperty("hidden", out var hiddenElement))
+                {
+                    _hidden = hiddenElement.ValueKind == JsonValueKind.True;
+                    _hiddenItem.Checked = _hidden;
+                    _notifyIcon.Text = _hidden ? DisplayName + " · 隐身中" : DisplayName;
+                }
+                if (!string.IsNullOrEmpty(_activePeerId) && _peers.All(peer => peer.Id != _activePeerId) && Visible)
+                {
+                    HideToTray();
+                }
+                if (!string.IsNullOrEmpty(_outgoingId) &&
+                    state.TryGetProperty("outgoing", out var outgoing) && outgoing.ValueKind == JsonValueKind.Array)
+                {
+                    JsonElement? found = null;
+                    foreach (var item in outgoing.EnumerateArray())
+                    {
+                        if (item.TryGetProperty("id", out var id) && id.GetString() == _outgoingId)
+                        {
+                            found = item.Clone();
+                            break;
                         }
                     }
-                    catch { }
+                    if (found.HasValue) UpdateTransfer(found.Value);
                 }
-                if (!ports.Contains(47824)) ports.Add(47824);
-
-                foreach (var port in ports)
-                {
-                    try
-                    {
-                        using var response = await _http.GetAsync($"http://127.0.0.1:{port}/api/public/info");
-                        if (!response.IsSuccessStatusCode) continue;
-                        var body = await response.Content.ReadAsStringAsync();
-                        using var json = JsonDocument.Parse(body);
-                        if (!json.RootElement.TryGetProperty("app", out var app) || app.GetString() != "AirShare") continue;
-                        var newBase = $"http://127.0.0.1:{port}/";
-                        var changed = newBase != _baseUrl;
-                        _baseUrl = newBase;
-                        _serviceOnline = true;
-                        SetStatus("后台服务：运行中", true);
-                        if (_webViewReady && (!_initialConnectDone || changed || force))
-                        {
-                            NavigateToApp();
-                        }
-                        return true;
-                    }
-                    catch { }
-                }
+                RebuildDeviceMenu();
             }
-            catch { }
-
-            _serviceOnline = false;
-            SetStatus("后台服务：未连接", false);
-            return false;
+            catch
+            {
+                // Health timer owns connection recovery.
+            }
+            finally
+            {
+                _polling = false;
+            }
         }
 
-
-        private async Task CheckIncomingAsync()
+        private void UpdateTransfer(JsonElement item)
         {
-            if (!_serviceOnline || _incomingPollBusy || _quitting || _incomingDialog != null) return;
-            _incomingPollBusy = true;
+            var status = item.TryGetProperty("status", out var statusElement) ? (statusElement.GetString() ?? "") : "";
+            var progress = item.TryGetProperty("progress", out var progressElement) && progressElement.TryGetInt32(out var p) ? p : 0;
+            if (status == "waiting" || status == "offering" || status == "starting")
+            {
+                _progress.Visible = true;
+                _progress.Style = ProgressBarStyle.Marquee;
+                SetStatus("等待 " + _activePeerName + " 接收…", "对方确认后自动开始传输");
+                return;
+            }
+            if (status == "accepted")
+            {
+                _progress.Visible = true;
+                _progress.Style = ProgressBarStyle.Marquee;
+                SetStatus("正在准备发送…", "对方已经接收，正在传输文件");
+                _ = UploadFilesAsync();
+                return;
+            }
+            if (status == "uploading" || status == "receiving")
+            {
+                _progress.Visible = true;
+                _progress.Style = ProgressBarStyle.Continuous;
+                _progress.Value = Math.Max(0, Math.Min(100, progress));
+                SetStatus("正在发送…", progress + "%");
+                return;
+            }
+            if (status == "completed")
+            {
+                _sending = false;
+                _uploading = false;
+                _progress.Visible = true;
+                _progress.Style = ProgressBarStyle.Continuous;
+                _progress.Value = 100;
+                SetStatus("已送达", "文件已发送到 " + _activePeerName);
+                _hintLabel.Text = "可以继续拖入文件，发送给同一台设备";
+                return;
+            }
+            if (status == "declined" || status == "expired" || status == "failed" || status == "canceled")
+            {
+                _sending = false;
+                _uploading = false;
+                _progress.Visible = false;
+                var error = item.TryGetProperty("error", out var errorElement) ? (errorElement.GetString() ?? "") : "";
+                SetStatus("没有送达", string.IsNullOrWhiteSpace(error) ? "对方没有接收这次传输。" : error);
+                _hintLabel.Text = "可以重新拖入文件再次发送";
+            }
+        }
+
+        private async Task PollIncomingAsync()
+        {
+            if (!_serviceOnline || _quitting || _incomingDialog != null) return;
             try
             {
-                using var response = await _http.GetAsync(_baseUrl + "api/state");
-                if (!response.IsSuccessStatusCode) return;
-                using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-                if (document.RootElement.TryGetProperty("device", out var device) &&
-                    device.TryGetProperty("hidden", out var hiddenElement) &&
-                    (hiddenElement.ValueKind == JsonValueKind.True || hiddenElement.ValueKind == JsonValueKind.False))
-                {
-                    var hidden = hiddenElement.GetBoolean();
-                    if (IsHandleCreated && !IsDisposed)
-                    {
-                        BeginInvoke(new Action(() => UpdateHiddenState(hidden)));
-                    }
-                }
-                var peers = new List<PeerMenuEntry>();
-                if (document.RootElement.TryGetProperty("peers", out var peersElement) &&
-                    peersElement.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var peer in peersElement.EnumerateArray())
-                    {
-                        if (!peer.TryGetProperty("online", out var online) || online.ValueKind != JsonValueKind.True)
-                            continue;
-                        if (!peer.TryGetProperty("id", out var idElement)) continue;
-                        var id = idElement.GetString();
-                        if (string.IsNullOrWhiteSpace(id)) continue;
-                        var name = peer.TryGetProperty("name", out var nameElement)
-                            ? (nameElement.GetString() ?? "附近的设备")
-                            : "附近的设备";
-                        var platform = peer.TryGetProperty("platform", out var platformElement)
-                            ? (platformElement.GetString() ?? "")
-                            : "";
-                        peers.Add(new PeerMenuEntry(id, name, platform));
-                    }
-                }
-                if (IsHandleCreated && !IsDisposed)
-                {
-                    BeginInvoke(new Action(() => UpdateOnlinePeers(peers)));
-                }
-                if (!document.RootElement.TryGetProperty("incoming", out var incoming) ||
-                    incoming.ValueKind != JsonValueKind.Array)
-                {
-                    return;
-                }
-
-                JsonElement? next = null;
-                string? nextId = null;
+                var state = await _client.GetStateAsync();
+                if (!state.TryGetProperty("incoming", out var incoming) || incoming.ValueKind != JsonValueKind.Array) return;
                 foreach (var item in incoming.EnumerateArray())
                 {
                     if (!item.TryGetProperty("status", out var status) || status.GetString() != "pending") continue;
                     if (!item.TryGetProperty("id", out var idElement)) continue;
                     var id = idElement.GetString();
-                    if (string.IsNullOrWhiteSpace(id) || _alertedIncoming.Contains(id)) continue;
-                    next = item.Clone();
-                    nextId = id;
+                    if (string.IsNullOrEmpty(id) || _alertedIncoming.Contains(id)) continue;
+                    _alertedIncoming.Add(id);
+                    ShowIncoming(id, item.Clone());
                     break;
                 }
-                if (nextId is not null && next is not null && !IsDisposed && IsHandleCreated)
-                {
-                    _alertedIncoming.Add(nextId);
-                    BeginInvoke(new Action(() => ShowIncomingDialog(nextId, next.Value)));
-                }
             }
-            catch
-            {
-                // The health timer owns connection recovery.
-            }
-            finally
-            {
-                _incomingPollBusy = false;
-            }
+            catch { }
         }
 
-        private void UpdateOnlinePeers(List<PeerMenuEntry> peers)
-        {
-            var activeGone = !string.IsNullOrEmpty(_activeSendPeerId) &&
-                !peers.Any((peer) => string.Equals(peer.Id, _activeSendPeerId, StringComparison.Ordinal));
-            if (!activeGone && peers.SequenceEqual(_onlinePeers)) return;
-            _onlinePeers = peers;
-            if (!_trayMenu.Visible) RebuildDeviceMenu();
-            if (activeGone)
-            {
-                _activeSendPeerId = null;
-                if (Visible) HideToTray(showHint: false);
-            }
-        }
-
-        private void RebuildDeviceMenu()
-        {
-            if (_trayMenu.Visible) return;
-            foreach (var item in _deviceMenuItems)
-            {
-                _trayMenu.Items.Remove(item);
-                item.Dispose();
-            }
-            _deviceMenuItems.Clear();
-
-            var headerIndex = _trayMenu.Items.IndexOf(_devicesHeader);
-            if (headerIndex < 0) return;
-            var insertAt = headerIndex + 1;
-            if (_onlinePeers.Count == 0)
-            {
-                var empty = new ToolStripMenuItem("未发现附近的 AirShare 设备") { Enabled = false };
-                _trayMenu.Items.Insert(insertAt, empty);
-                _deviceMenuItems.Add(empty);
-                return;
-            }
-            foreach (var peer in _onlinePeers)
-            {
-                var item = new ToolStripMenuItem($"发送给 {peer.Name}")
-                {
-                    Tag = peer.Id,
-                    ToolTipText = peer.Platform
-                };
-                item.Click += (_, _) => OpenPeerFromTray(peer.Id);
-                _trayMenu.Items.Insert(insertAt++, item);
-                _deviceMenuItems.Add(item);
-            }
-        }
-
-        private async void OpenPeerFromTray(string peerId)
-        {
-            _activeSendPeerId = peerId;
-            _pendingPeerId = peerId;
-            ShowAirShare();
-            await ApplyPendingPeerSelectionAsync();
-        }
-
-        private async Task ApplyPendingPeerSelectionAsync()
-        {
-            for (var attempt = 0; attempt < 12 && !string.IsNullOrEmpty(_pendingPeerId); attempt++)
-            {
-                if (_webViewReady && _webView.CoreWebView2 is not null)
-                {
-                    try
-                    {
-                        await _webView.CoreWebView2.ExecuteScriptAsync(
-                            "window.__airshareRefresh && window.__airshareRefresh()");
-                        await Task.Delay(300);
-                        if (string.IsNullOrEmpty(_pendingPeerId)) break;
-                        var peerId = _pendingPeerId;
-                        var result = await _webView.CoreWebView2.ExecuteScriptAsync(
-                            "window.__airshareSelectPeer ? window.__airshareSelectPeer(" +
-                            JsonSerializer.Serialize(peerId) + ") : false");
-                        if (string.Equals(result, "true", StringComparison.OrdinalIgnoreCase))
-                        {
-                            _pendingPeerId = null;
-                            break;
-                        }
-                    }
-                    catch
-                    {
-                        // The WebView may still be navigating; retry.
-                    }
-                }
-                await Task.Delay(350);
-            }
-        }
-
-        private async Task OpenWebModalFromTray(string selector)
-        {
-            _activeSendPeerId = null;
-            ShowAirShare();
-            for (var i = 0; i < 12 && !_webViewReady; i++)
-            {
-                await Task.Delay(200);
-            }
-            if (!_webViewReady) return;
-            try
-            {
-                await _webView.CoreWebView2.ExecuteScriptAsync(
-                    $"document.querySelector({JsonSerializer.Serialize(selector)})?.click()");
-            }
-            catch
-            {
-                // The WebView may still be navigating; the next try is user-driven.
-            }
-        }
-
-        private void HandleWebMessage(string raw)
+        private void ShowIncoming(string id, JsonElement item)
         {
             try
             {
-                using var document = JsonDocument.Parse(raw);
-                var root = document.RootElement;
-                if (!root.TryGetProperty("action", out var actionElement)) return;
-                var action = actionElement.GetString() ?? "";
-                switch (action)
-                {
-                    case "openDownloads":
-                        OpenReceivedFolder();
-                        break;
-                    case "openLogs":
-                        OpenLog();
-                        break;
-                    case "getAutoStart":
-                        PostAutoStartState();
-                        break;
-                    case "setAutoStart":
-                        if (root.TryGetProperty("enabled", out var enabledElement) &&
-                            (enabledElement.ValueKind == JsonValueKind.True || enabledElement.ValueKind == JsonValueKind.False))
-                        {
-                            SetAutoStart(enabledElement.GetBoolean());
-                            PostAutoStartState();
-                        }
-                        break;
-                    case "modalClosed":
-                    case "closeWindow":
-                        if (Visible) HideToTray(showHint: false);
-                        break;
-                }
-            }
-            catch
-            {
-                // Ignore malformed native messages.
-            }
-        }
-
-        private void PostAutoStartState()
-        {
-            if (!_webViewReady || _webView.CoreWebView2 is null) return;
-            try
-            {
-                _webView.CoreWebView2.PostWebMessageAsJson(
-                    JsonSerializer.Serialize(new { type = "autoStart", value = ReadAutoStart() }));
-            }
-            catch
-            {
-                // WebView may be navigating.
-            }
-        }
-
-        private void UpdateHiddenState(bool hidden)
-        {
-            _hidden = hidden;
-            _hiddenMenuItem.Checked = hidden;
-            _notifyIcon.Text = hidden ? "AirShare · 隐身中" : "AirShare 文件传输";
-        }
-
-        private async Task ToggleHiddenAsync()
-        {
-            if (!_serviceOnline) return;
-            var desired = !_hidden;
-            try
-            {
-                using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "api/visibility");
-                request.Headers.Add("X-AirShare-Request", "1");
-                request.Content = new StringContent(
-                    JsonSerializer.Serialize(new { hidden = desired }),
-                    Encoding.UTF8,
-                    "application/json");
-                using var response = await _http.SendAsync(request);
-                var body = await response.Content.ReadAsStringAsync();
-                if (!response.IsSuccessStatusCode)
-                {
-                    MessageBox.Show(this, "无法切换隐身模式：后台服务没有接受请求。", "AirShare",
-                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-                using var document = JsonDocument.Parse(body);
-                var hidden = document.RootElement.TryGetProperty("hidden", out var value) && value.GetBoolean();
-                UpdateHiddenState(hidden);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "无法切换隐身模式：" + ex.Message, "AirShare",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private void ShowIncomingDialog(string transferId, JsonElement item)
-        {
-            if (_incomingDialog != null || _quitting) return;
-            try
-            {
-                var peer = item.TryGetProperty("peer_name", out var peerElement)
-                    ? (peerElement.GetString() ?? "附近的设备")
-                    : "附近的设备";
-                var count = item.TryGetProperty("file_count", out var countElement) &&
-                            countElement.TryGetInt32(out var n)
-                    ? n
-                    : 0;
-                var total = item.TryGetProperty("total_size", out var sizeElement) &&
-                            sizeElement.TryGetInt64(out var size)
-                    ? size
-                    : 0;
-                var message = item.TryGetProperty("message", out var messageElement)
-                    ? (messageElement.GetString() ?? "").Trim()
-                    : "";
-                var dialog = new IncomingDialog(
-                    transferId,
-                    _baseUrl,
-                    peer,
-                    count,
-                    total,
-                    message,
-                    () => _incomingDialog = null);
-                _incomingDialog = dialog;
-                dialog.Show();
+                var peer = item.TryGetProperty("peer_name", out var peerElement) ? (peerElement.GetString() ?? "附近的设备") : "附近的设备";
+                var count = item.TryGetProperty("file_count", out var countElement) && countElement.TryGetInt32(out var n) ? n : 0;
+                var total = item.TryGetProperty("total_size", out var sizeElement) && sizeElement.TryGetInt64(out var size) ? size : 0;
+                var message = item.TryGetProperty("message", out var messageElement) ? (messageElement.GetString() ?? "").Trim() : "";
+                _incomingDialog = new IncomingDialog(id, _client.BaseUrl, peer, count, total, message, () => _incomingDialog = null);
+                _incomingDialog.Show();
             }
             catch
             {
@@ -620,171 +668,132 @@ namespace AirShareTray
             }
         }
 
-        private static string FormatSize(long bytes)
+        private async Task ToggleHiddenAsync()
         {
-            if (bytes <= 0) return "0 B";
-            string[] units = { "B", "KB", "MB", "GB", "TB" };
-            double value = bytes;
-            int unit = 0;
-            while (value >= 1024 && unit < units.Length - 1)
+            try
             {
-                value /= 1024;
-                unit++;
+                var result = await _client.PostJsonAsync("api/visibility", new { hidden = !_hidden });
+                _hidden = result.TryGetProperty("hidden", out var value) && value.ValueKind == JsonValueKind.True;
+                _hiddenItem.Checked = _hidden;
+                _notifyIcon.Text = _hidden ? DisplayName + " · 隐身中" : DisplayName;
             }
-            return unit == 0 ? $"{value:0} {units[unit]}" : $"{value:0.#} {units[unit]}";
-        }
-
-        private static string Truncate(string value, int length)
-        {
-            return value.Length <= length ? value : value[..Math.Max(0, length - 1)] + "…";
-        }
-
-        private void NavigateToApp()
-        {
-            if (!_webViewReady) return;
-            var url = _baseUrl + "?app=1";
-            _initialConnectDone = true;
-            if (_lastNavigatedUrl == url) return;
-            _lastNavigatedUrl = url;
-            _webView.CoreWebView2.Navigate(url);
-        }
-
-        private void Reconnect()
-        {
-            _lastNavigatedUrl = "";
-            ShowConnectingPage();
-            _ = Task.Run(async () =>
+            catch (Exception error)
             {
-                await ConnectUntilReadyAsync(40);
-                if (_serviceOnline)
+                MessageBox.Show(this, "无法切换隐身模式：" + error.Message, DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void OpenSettings()
+        {
+            using var form = new SettingsForm(
+                _client,
+                _hidden,
+                ReadAutoStart(),
+                SetAutoStart,
+                _downloadsDir,
+                _logPath,
+                OpenInvite);
+            form.ShowDialog();
+            _hidden = form.Hidden;
+            _hiddenItem.Checked = _hidden;
+            _notifyIcon.Text = _hidden ? DisplayName + " · 隐身中" : DisplayName;
+        }
+
+        private void OpenInvite()
+        {
+            using var form = new InviteForm(_client);
+            form.ShowDialog();
+        }
+
+        private async Task CheckHealthAsync()
+        {
+            try
+            {
+                var ports = new List<int>();
+                var runtimeFile = Path.Combine(_dataDir, "runtime.json");
+                if (File.Exists(runtimeFile))
                 {
-                    try { BeginInvoke(new Action(NavigateToApp)); } catch { }
+                    using var document = JsonDocument.Parse(File.ReadAllText(runtimeFile));
+                    if (document.RootElement.TryGetProperty("port", out var portElement) &&
+                        portElement.TryGetInt32(out var port) && port > 0)
+                    {
+                        ports.Add(port);
+                    }
                 }
-            });
+                if (!ports.Contains(47824)) ports.Add(47824);
+                foreach (var port in ports)
+                {
+                    try
+                    {
+                        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(1.2) };
+                        using var response = await http.GetAsync("http://127.0.0.1:" + port + "/api/public/info");
+                        if (!response.IsSuccessStatusCode) continue;
+                        var body = await response.Content.ReadAsStringAsync();
+                        using var document = JsonDocument.Parse(body);
+                        if (!document.RootElement.TryGetProperty("app", out var app) || app.GetString() != "AirShare") continue;
+                        _client.BaseUrl = "http://127.0.0.1:" + port + "/";
+                        _serviceOnline = true;
+                        _statusItem.Text = "后台服务：运行中";
+                        return;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            _serviceOnline = false;
+            _statusItem.Text = "后台服务：未连接";
         }
 
-        private void ShowConnectingPage()
+        private void RebuildDeviceMenu()
         {
-            if (!_webViewReady) return;
-            _webView.CoreWebView2.NavigateToString("""
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
-html,body{margin:0;height:100%;background:#f4f0e6;color:#152a24;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
-body{display:grid;place-items:center}.box{text-align:center;max-width:420px;padding:30px}
-.spinner{width:32px;height:32px;border:3px solid rgba(21,42,36,.15);border-top-color:#e56540;border-radius:50%;margin:0 auto 20px;animation:spin 1s linear infinite}
-h1{font-family:"Iowan Old Style","Songti SC",serif;font-weight:500;font-size:32px;letter-spacing:-.03em;margin:0 0 8px}
-p{color:#687970;font-size:13px;line-height:1.7;margin:0}@keyframes spin{to{transform:rotate(360deg)}}
-</style></head><body><div class="box"><div class="spinner"></div><h1>AirShare</h1><p>正在连接后台传输服务…</p></div></body></html>
-""");
-        }
-
-        private void ShowErrorPage(string message)
-        {
-            if (!_webViewReady)
+            foreach (var item in _deviceItems)
             {
-                MessageBox.Show(this, message, "AirShare", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                _trayMenu.Items.Remove(item);
+                item.Dispose();
+            }
+            _deviceItems.Clear();
+            var at = _trayMenu.Items.IndexOf(_devicesHeader) + 1;
+            if (_peers.Count == 0)
+            {
+                var empty = new ToolStripMenuItem("未发现附近的 AirShare 设备") { Enabled = false };
+                _trayMenu.Items.Insert(at, empty);
+                _deviceItems.Add(empty);
                 return;
             }
-            var encoded = System.Net.WebUtility.HtmlEncode(message);
-            var log = System.Net.WebUtility.HtmlEncode(Path.Combine(_dataDir, "airshare.log"));
-            _webView.CoreWebView2.NavigateToString($$"""
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
-html,body{margin:0;height:100%;background:#f4f0e6;color:#152a24;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
-body{display:grid;place-items:center}.box{text-align:center;max-width:480px;padding:32px}
-h1{font-family:"Iowan Old Style","Songti SC",serif;font-weight:500;font-size:30px;letter-spacing:-.03em;margin:0 0 12px}
-p{color:#687970;font-size:13px;line-height:1.75;margin:0 0 8px}code{display:block;margin-top:16px;padding:10px 12px;background:#ece6da;border-radius:8px;color:#566960;font-size:11px;word-break:break-all}
-</style></head><body><div class="box"><h1>后台服务没有启动</h1><p>{{encoded}}</p><p>请查看日志，或重新运行 AirShare 安装程序。</p><code>{{log}}</code></div></body></html>
-""");
-        }
-
-        private void SetStatus(string text, bool online)
-        {
-            if (InvokeRequired)
+            foreach (var peer in _peers)
             {
-                try { BeginInvoke(new Action(() => SetStatus(text, online))); } catch { }
-                return;
+                var item = new ToolStripMenuItem("发送给 " + peer.Name)
+                {
+                    Tag = peer,
+                    ToolTipText = peer.Platform
+                };
+                item.Click += (_, _) => ShowForPeer((PeerEntry)item.Tag);
+                _trayMenu.Items.Insert(at++, item);
+                _deviceItems.Add(item);
             }
-            _statusMenuItem.Text = text;
-            _notifyIcon.Text = online ? "AirShare · 后台服务运行中" : "AirShare · 后台服务未连接";
         }
 
-        private void ShowAirShare()
-        {
-            // Keep ShowInTaskbar stable: toggling it while a WebView2 child is
-            // parented recreates the WinForms handle and can fail with
-            // "Failed to set the Win32 parent window of the control."
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Show();
-            Activate();
-            BringToFront();
-        }
-
-        private void HideToTray(bool showHint = true)
+        private void HideToTray()
         {
             Hide();
-            _activeSendPeerId = null;
-            if (showHint && !_closeHintShown)
-            {
-                _closeHintShown = true;
-                _notifyIcon.BalloonTipTitle = "AirShare 仍在后台运行";
-                _notifyIcon.BalloonTipText = "文件传输服务保持开启。可从任务栏托盘重新打开界面。";
-                _notifyIcon.ShowBalloonTip(3500);
-            }
+            _activePeerId = null;
         }
 
-        private void OnFormClosing(object? sender, FormClosingEventArgs e)
+        private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
             if (_quitting) return;
-            if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing)
-            {
-                _quitting = true;
-                return;
-            }
             e.Cancel = true;
             HideToTray();
-        }
-
-        private void OnResize(object? sender, EventArgs e)
-        {
-            if (WindowState == FormWindowState.Minimized && !_quitting)
-            {
-                BeginInvoke(new Action(() => HideToTray()));
-            }
-        }
-
-        private void OpenReceivedFolder()
-        {
-            try
-            {
-                Directory.CreateDirectory(_downloadsDir);
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_downloadsDir}\"") { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "无法打开接收文件夹：" + ex.Message, "AirShare", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private void OpenLog()
-        {
-            try
-            {
-                var target = File.Exists(_logPath) ? _logPath : _dataDir;
-                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "无法打开日志：" + ex.Message, "AirShare", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
         }
 
         private void QuitTray()
         {
             _quitting = true;
+            _stateTimer.Stop();
             _healthTimer.Stop();
             _incomingTimer.Stop();
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
-            _activateEvent.Dispose();
             Close();
             Application.Exit();
         }
@@ -793,10 +802,7 @@ p{color:#687970;font-size:13px;line-height:1.75;margin:0 0 8px}code{display:bloc
         {
             try
             {
-                if (!File.Exists(_settingsPath) && !ReadAutoStart())
-                {
-                    SetAutoStart(true);
-                }
+                if (!File.Exists(_settingsPath) && !ReadAutoStart()) SetAutoStart(true);
             }
             catch { }
         }
@@ -806,7 +812,8 @@ p{color:#687970;font-size:13px;line-height:1.75;margin:0 0 8px}code{display:bloc
             try
             {
                 using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-                return key?.GetValue("AirShareTray") is string value && value.Contains("AirShareTray.exe", StringComparison.OrdinalIgnoreCase);
+                var value = key?.GetValue("AirShareTray") as string;
+                return !string.IsNullOrEmpty(value) && value.IndexOf("AirShareTray.exe", StringComparison.OrdinalIgnoreCase) >= 0;
             }
             catch
             {
@@ -821,46 +828,44 @@ p{color:#687970;font-size:13px;line-height:1.75;margin:0 0 8px}code{display:bloc
                 using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
                 if (enabled)
                 {
-                    key.SetValue("AirShareTray", $"\"{Application.ExecutablePath}\" --tray");
+                    key.SetValue("AirShareTray", "\"" + Application.ExecutablePath + "\" --tray");
                 }
                 else
                 {
                     key.DeleteValue("AirShareTray", false);
                 }
-                Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+                Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath));
                 File.WriteAllText(_settingsPath, JsonSerializer.Serialize(new { autoStart = enabled }));
             }
-            catch (Exception ex)
+            catch (Exception error)
             {
-                MessageBox.Show(this, "无法修改登录启动设置：" + ex.Message, "AirShare", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "无法修改随系统启动设置：" + error.Message, DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
-        private static bool IsLocalUri(string raw)
+        private void ShowStatus(string title, string detail)
         {
-            if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)) return false;
-            if (uri.Scheme == "about" || uri.Scheme == "data") return true;
-            return uri.Host == "127.0.0.1" || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+            _statusLabel.Text = title;
+            _detailLabel.Text = detail;
         }
 
-        private static void OpenExternal(string raw)
+        private void SetStatus(string title, string detail)
         {
-            if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)) return;
-            if (uri.Scheme != "http" && uri.Scheme != "https") return;
-            try { Process.Start(new ProcessStartInfo(raw) { UseShellExecute = true }); } catch { }
+            ShowStatus(title, detail);
         }
 
-        protected override void Dispose(bool disposing)
+        private static string FormatBytes(long bytes)
         {
-            if (disposing)
+            if (bytes <= 0) return "0 B";
+            string[] units = { "B", "KB", "MB", "GB", "TB" };
+            double value = bytes;
+            var unit = 0;
+            while (value >= 1024 && unit < units.Length - 1)
             {
-                _notifyIcon.Visible = false;
-                _notifyIcon.Dispose();
-                _http.Dispose();
-                _healthTimer.Dispose();
-                _incomingTimer.Dispose();
+                value /= 1024;
+                unit++;
             }
-            base.Dispose(disposing);
+            return unit == 0 ? string.Format("{0:0} {1}", value, units[unit]) : string.Format("{0:0.#} {1}", value, units[unit]);
         }
     }
 }

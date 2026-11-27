@@ -1,5 +1,5 @@
 /* ==========================================================================
-   AirShare web client — no framework, no build step, no external resources.
+   Paper-plane web client — no framework, no build step, no external resources.
    ========================================================================== */
 (() => {
   "use strict";
@@ -261,7 +261,7 @@
         showLogin(joinMessage);
       }
     } catch (error) {
-      showLogin("无法连接到 AirShare。请确认程序仍在运行，然后刷新页面。");
+      showLogin("无法连接到 纸飞机。请确认程序仍在运行，然后刷新页面。");
     }
   }
 
@@ -329,7 +329,7 @@
       S.loading = false;
       setButtonBusy(button, false);
       await refreshState();
-      toast("已加入 AirShare");
+      toast("已加入 纸飞机");
     } catch (error) {
       S.loading = false;
       setButtonBusy(button, false);
@@ -493,7 +493,7 @@
     const invite = $("#invite-btn");
     if (invite) invite.hidden = !S.data.local;
     const pending = (S.data.incoming || []).filter((item) => item.status === "pending").length;
-    document.title = pending ? `(${pending}) AirShare · 有新的接收请求` : "AirShare · 把文件轻轻送过去";
+    document.title = pending ? `(${pending}) 纸飞机 · 有新的接收请求` : "纸飞机 · 把文件轻轻送过去";
   }
 
   function renderPeers() {
@@ -505,7 +505,7 @@
       list.innerHTML = `
         <div class="peers-empty">
           <span class="empty-art">${svgIcon("i-wifi")}</span>
-          <div><strong>附近还没有设备</strong><p>让对方也打开 AirShare。自动发现需要两台设备在同一个 Wi-Fi、热点或蓝牙网络里。</p></div>
+          <div><strong>附近还没有设备</strong><p>让对方也打开 纸飞机。自动发现需要两台设备在同一个 Wi-Fi、热点或蓝牙网络里。</p></div>
         </div>`;
     } else {
       list.innerHTML = peers.map((peer) => {
@@ -530,7 +530,7 @@
       ? "点击设备即可选中。接收方确认后，文件才会开始传输。"
       : discoveryError
         ? `${discoveryError}。也可以点“手动添加设备”填写对方地址。`
-        : "没看到设备？确认对方也打开了 AirShare，并连接到同一个网络。";
+        : "没看到设备？确认对方也打开了 纸飞机，并连接到同一个网络。";
 
     const peer = selectedPeer();
     const pill = $("#target-pill");
@@ -959,7 +959,7 @@
       const qr = qrcode(0, "M");
       qr.addData(item.join_url);
       qr.make();
-      box.innerHTML = qr.createSvgTag(5, 2, "扫码加入 AirShare");
+      box.innerHTML = qr.createSvgTag(5, 2, "扫码加入 纸飞机");
     } catch (error) {
       box.innerHTML = `<div class="muted" style="padding:20px;text-align:center;font-size:11px">二维码生成失败，请复制链接</div>`;
     }
@@ -1080,7 +1080,7 @@
   }
 
   async function logoutRemote() {
-    if (!window.confirm("要断开这台设备对 AirShare 的访问吗？")) return;
+    if (!window.confirm("要断开这台设备对 纸飞机 的访问吗？")) return;
     try {
       await api("/api/session/lock", { method: "POST" });
     } catch { /* Cookie still expires with the server session. */ }

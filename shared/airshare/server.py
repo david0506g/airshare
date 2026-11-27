@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .config import MAX_JSON_BODY
 from .core import AirShareCore, AuthError, ServiceError
+from .qr import qr_png
 from .util import clamp_text, clean_device_name, json_dumps, local_ipv4_addresses
 
 log = logging.getLogger("airshare.http")
@@ -331,6 +332,14 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/join":
             self._handle_join(parsed)
+            return
+        if path == "/api/invite/qr.png":
+            self._require_admin()
+            self._send(
+                qr_png(self.core.join_url()),
+                content_type="image/png",
+                headers={"Cache-Control": "no-store"},
+            )
             return
         match = re.fullmatch(r"/api/incoming/([A-Za-z0-9_]+)/files/(\d+)/download", path)
         if match:

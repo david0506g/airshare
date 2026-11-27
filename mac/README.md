@@ -1,6 +1,6 @@
 # AirShare for macOS
 
-状态：**已实现**（v0.2.0）。原生 Swift/AppKit 窗口 + 菜单栏，内嵌 `WKWebView` 显示共用 UI；后台是用户级 launchd 服务。
+状态：**已实现**（v0.2.0，显示名“纸飞机”）。原生 Swift/AppKit 窗口 + 菜单栏，内嵌系统 `WKWebView`；后台是用户级 launchd 服务。
 
 - 目标系统：macOS 12+，Apple Silicon（当前构建为 arm64）
 - 发送窗口默认 **640 × 400**（无原生标题栏），只显示“发送文件 给 设备名”、拖拽区和传输进度；菜单栏直接列出附近设备

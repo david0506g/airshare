@@ -23,7 +23,7 @@
 v0.2 把“界面”和“后台传输服务”拆开：
 
 - macOS：`AirShare.app` 是原生 AppKit/Swift 外壳，内嵌 `WKWebView` 显示同一套 UI；它把 PyInstaller 冻结的后台程序同步到 `~/Library/Application Support/AirShare/backend`，并注册用户级 launchd 服务 `com.airshare.backend`。launchd 负责登录启动与崩溃拉起。
-- Windows：`AirShareTray.exe` 是 .NET 10 WinForms 原生托盘程序（framework-dependent），用 `WebView2` 控件显示同一套 UI；`AirShareService.exe` 是原生 C Win32 服务包装器，通过 SCM 注册为 `AirShare` 服务（LocalSystem、开机启动、失败恢复），并启动/守护内嵌 Python 后端。服务在 Session 0 中不能直接访问用户桌面，所以接收目录固定在 `C:\Users\Public\AirShare`，由托盘菜单打开；启动参数 `--service-mode` 会隐藏界面里会落到 Session 0 的本机文件管理器按钮。
+- Windows：`AirShareTray.exe` 是原生 .NET Framework 4.8 WinForms 托盘程序，发送窗口/设置/二维码/接收对话框均为原生控件；`AirShareService.exe` 是原生 C Win32 服务包装器，通过 SCM 注册为 `AirShare` 服务（LocalSystem、开机启动、失败恢复），并启动/守护内嵌 Python 后端。服务在 Session 0 中不能直接访问用户桌面，所以接收目录固定在 `C:\Users\Public\AirShare`，由托盘菜单打开；原生发送窗口直接轮询本机 API。
 - macOS 的后台服务以当前用户运行，可以直接访问 `~/Downloads/AirShare`；Windows 为了成为真正的 SCM 服务选择了 LocalSystem 和公用接收目录。两者都通过托盘/菜单栏提供用户可用的打开目录入口。
 
 这样关闭窗口、退出 App 后，发现、接收确认和文件接收仍然运行。界面只是后台服务的一个客户端。详细安装路径见 [SERVICE.md](SERVICE.md)。
@@ -36,8 +36,8 @@ Windows 服务以 LocalSystem 运行时，后端把 `/api/state.device.managed_s
 
 选择“每个桌面端一个本地 Web 服务”的原因：
 
-- 桌面端外壳复用同一套响应式页面：macOS 用 WKWebView，Windows 用 WinForms + WebView2；手机也直接打开同一页面。
-- Windows 不使用 Electron 或外部浏览器窗口；WebView2 是系统界面组件，随安装器补齐。
+- 桌面端外壳：macOS 用系统 WKWebView，Windows 用原生 WinForms 控件；手机直接打开同一套 Web 页面。Windows 不使用 WebView2。
+- Windows 不使用 Electron、WebView2 或外部浏览器；发送、设置、二维码和接收确认均为原生控件。
 - 服务本身可以做流式落盘、移动文件、下载和局域网发现，浏览器只负责 UI。
 - 没有构建步骤，离线可用，Python 标准库即可启动。
 

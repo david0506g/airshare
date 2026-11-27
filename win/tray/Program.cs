@@ -29,7 +29,6 @@ namespace AirShareTray
                 return;
             }
 
-            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -57,9 +56,9 @@ namespace AirShareTray
             catch { }
 
             MessageBox.Show(
-                "AirShare 遇到错误，详细信息已写入：\n" + logPath + "\n\n" +
+                "纸飞机 遇到错误，详细信息已写入：\n" + logPath + "\n\n" +
                 exception.Message,
-                "AirShare",
+                "纸飞机",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }

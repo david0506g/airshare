@@ -1,6 +1,6 @@
 {
-  "name": "AirShare — 局域网文件传递",
-  "short_name": "AirShare",
+  "name": "纸飞机 — 局域网文件传递",
+  "short_name": "纸飞机",
   "description": "在同一局域网、热点或蓝牙网络内快速、安心地传文件。",
   "start_url": "/",
   "scope": "/",

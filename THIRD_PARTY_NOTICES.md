@@ -74,31 +74,14 @@ operating system and are not redistributed by AirShare.
 AirShare uses only fonts already installed by the operating system. No font
 files are redistributed.
 
-## Microsoft .NET 10 (Windows tray application)
+## QR Code generator library (Python)
 
-The Windows tray application targets .NET 10 and is published
-framework-dependent. The Microsoft .NET 10 Desktop Runtime is **not**
-redistributed inside the AirShare installer. When it is missing, the installer
-downloads the official Microsoft Windows Desktop Runtime installer, verifies
-its Authenticode signature, and installs it silently.
+The Windows native QR window is rendered by a vendored copy of Project Nayuki's
+QR Code generator library.
 
-- App/runtime license: MIT, Copyright (c) .NET Foundation and Contributors
-- Full license: `win/licenses/DotNet-LICENSE.txt`
-- Third-party notices: `win/licenses/DotNet-ThirdPartyNotices.txt`
-- Runtime download: <https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe>
-
-## Microsoft WebView2 SDK (Windows tray application)
-
-The tray application uses the Microsoft.Web.WebView2 SDK to host the AirShare
-UI in a native Windows window.
-
-- Copyright (C) Microsoft Corporation. All rights reserved.
-- BSD-style Microsoft license: `win/licenses/WebView2-LICENSE.txt`
-- Third-party notices: `win/licenses/WebView2-NOTICE.txt`
-
-The Microsoft Edge WebView2 **Runtime** itself is a Windows platform component
-and is installed separately by Microsoft's bootstrapper when it is missing. It
-is not redistributed inside this repository.
+- Copyright (c) Project Nayuki. (MIT License)
+- <https://www.nayuki.io/page/qr-code-generator-library>
+- Full license: `win/licenses/QRCodegen-LICENSE.txt`
 
 ## MinGW-w64 runtime (Windows service wrapper)
 
@@ -108,7 +91,7 @@ exception. No MinGW toolchain is required on the target machine.
 
 ## Web UI icons and fonts
 
-All interface icons are inline SVG authored for AirShare. The QR encoder is the
+All interface icons are inline SVG authored for 纸飞机. The QR encoder is the
 vendored MIT-licensed `qrcode-generator` library described above. The UI uses
 fonts already present on macOS, Windows and mobile operating systems; no font
 files are redistributed.

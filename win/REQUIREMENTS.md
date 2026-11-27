@@ -17,8 +17,8 @@
 | --- | --- |
 | 系统 | Windows 10/11 x64 |
 | 安装权限 | 管理员（注册 SCM 服务、防火墙、Program Files） |
-| 目标依赖 | 无 Python、无 .NET、无命令行；WebView2 由安装器补齐 |
-| 构建机 | macOS/Linux 交叉构建：.NET 10 SDK、MinGW-w64、NSIS |
+| 目标依赖 | 无 Python、无 WebView2、无额外 .NET；使用 Windows 10/11 自带 .NET Framework 4.8 |
+| 构建机 | macOS/Linux 交叉构建：.NET SDK（net48 参考程序集）、MinGW-w64、NSIS |
 | 安装位置 | `C:\Program Files\AirShare` |
 | 代码签名 | 暂未配置 Windows 证书；SmartScreen 风险需在发布前解决 |
 
@@ -44,15 +44,14 @@
 
 ### 托盘与 UI
 
-- `AirShareTray.exe` 为 .NET 10 WinForms 原生程序（framework-dependent），使用 `NotifyIcon`；主窗口嵌入 WebView2。
+- `AirShareTray.exe` 为原生 .NET Framework 4.8 WinForms 程序，使用 `NotifyIcon`；发送窗口、设置、二维码和接收对话框全部是原生控件，不使用 WebView2。
 - 主窗口默认 ClientSize 640×540，`win-shell` 隐藏顶栏、附近设备列表、留言、发送按钮和最近传输，只保留“发送文件 给 设备名 → 拖拽区 → 进度”；进度卡不得每次轮询重放出现动画。
 - 目标设备离线时关闭发送窗口；没有设备不打开窗口。
 - 安装器不内置 .NET 运行时，而是检查 `Microsoft.WindowsDesktop.App` 10.x，缺失时下载官方 Desktop Runtime 并静默安装。
 - 关闭主窗口只隐藏到托盘；托盘双击/菜单可重新打开。
 - 托盘菜单：状态、隐身、附近设备（动态列出在线设备，点击“发送给…”直接打开窗口并选中）、设置、手机扫码、退出。
 - 设置弹窗：设备名、隐身、随系统启动、接收文件夹、后台日志、手机加入。
-- 没有“打开 AirShare”“打开接收文件夹/日志”“重新连接界面”等菜单项；启动只进托盘。
-- WebView2 只加载 `127.0.0.1` 本地 UI，不打开外部浏览器。
+- 没有“打开 纸飞机”“打开接收文件夹/日志”“重新连接界面”等菜单项；启动只进托盘。
 - “退出托盘”停止本机提醒，但不停止服务；文档必须明确。
 
 ### 接收对话框
@@ -94,13 +93,11 @@
 - 日志写 `C:\ProgramData\AirShare\service.log`；Python 写 `airshare.log`。
 - 静态 MinGW runtime，无目标机编译器依赖。
 
-### 托盘（.NET 10 WinForms，框架依赖）
+### 托盘（.NET Framework 4.8 WinForms）
 
-- `WebView2` NuGet；自包含 win-x64 发布。
 - `NotifyIcon`、`ContextMenuStrip`、`ShowInTaskbar`、`FormClosing` 隐藏。
 - `EnsureInitialAutoStart`：若没有设置文件且 Run 键不存在，写入当前用户 Run。
 - 接收提醒轮询使用独立 `System.Windows.Forms.Timer` + `HashSet<string>` 去重。
-- WebView2 数据目录：`%LOCALAPPDATA%\AirShare\WebView2`。
 - 失败时给出日志/安装器提示，不崩溃。
 
 ### 安装器（NSIS）
@@ -109,7 +106,7 @@
 - `AirShareService.exe --install` 注册服务；`--uninstall` 移除。
 - 清理旧计划任务和旧应用目录。
 - 防火墙 `netsh advfirewall`；Data ACL `icacls`。
-- WebView2 runtime 检测 + 官方 bootstrapper。
+- .NET Framework 4.8 检测；缺失时提示安装。
 - 写入卸载注册表项、快捷方式、Run 键。
 
 ## 6. 非功能与安全
@@ -119,8 +116,6 @@
 - 不自动接收；一次性 token；路径穿越防护。
 - 服务账户 LocalSystem 是权衡：换取真正开机后台服务，代价是文件在 Public。
 - 安装包未签名；发布前应配置 Authenticode/EV 证书，避免 SmartScreen。
-- .NET 10 Desktop Runtime 不随安装包分发；首次安装缺失时需要联网下载，离线环境需预装。
-- WebView2 是系统组件，不是外部浏览器；完全离线场景需要预装运行时。
 
 ## 7. 验收清单
 
@@ -138,7 +133,5 @@
 ## 8. 已知风险 / 后续
 
 - 未在真实 Windows 上执行本轮提醒逻辑验收。
-- WebView2 bootstrapper 需要网络；离线安装包需内置 Fixed Version Runtime。
-- .NET 10 Desktop Runtime 同样需要网络下载；离线环境需预先安装。
 - 标准用户由 IT 代装时的 Run 键归属需要专门处理（all-users Startup shortcut 或 per-user registration）。
 - 旧版历史不迁移，只保留旧接收文件。

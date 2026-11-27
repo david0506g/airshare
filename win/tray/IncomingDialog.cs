@@ -280,7 +280,7 @@ namespace AirShareTray
                                   progressElement.TryGetInt32(out var value)
                         ? value
                         : 0;
-                    _progress.Value = Math.Clamp(percent, 0, 100);
+                    _progress.Value = Math.Max(0, Math.Min(100, percent));
                     _status.Text = percent > 0 ? $"正在接收 {percent}%" : "等待对方开始发送…";
                 }
             }

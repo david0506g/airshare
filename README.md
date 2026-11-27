@@ -1,4 +1,4 @@
-# AirShare
+# 纸飞机 (AirShare)
 
 > 把文件，轻轻送过去。
 
@@ -13,7 +13,7 @@ AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端�
 | 平台 | 目录 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | macOS | [`mac/`](mac/README.md) | ✅ 已实现 | Swift/AppKit + WKWebView；用户级 launchd 服务；菜单栏；接收提醒 |
-| Windows | [`win/`](win/README.md) | ✅ 已实现（交叉构建，待真实 Windows 验收） | 原生 C SCM 服务 + .NET WinForms/WebView2 托盘；NSIS 安装器 |
+| Windows | [`win/`](win/README.md) | ✅ 已实现（交叉构建，待真实 Windows 验收） | 原生 C SCM 服务 + 原生 .NET Framework 4.8 WinForms 托盘；NSIS 安装器 |
 | Linux | [`linux/`](linux/REQUIREMENTS.md) | 📝 需求就绪，未实现 | GTK/WebKitGTK + systemd user service；deb/rpm/AppImage/Flatpak 待定 |
 | Android | [`android/`](android/REQUIREMENTS.md) | 📝 需求就绪，未实现 | Kotlin/Compose 独立节点；前台服务；SAF；通知确认 |
 | iOS | [`ios/`](ios/REQUIREMENTS.md) | 📝 需求就绪，未实现 | SwiftUI 独立节点；受 iOS 后台限制，接收需要前台/短时后台 |
@@ -29,7 +29,7 @@ AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端�
 - **菜单栏直达设备**：macOS 发送窗口默认 640×400、只显示发送区和进度；菜单栏直接列出附近设备，选中后打开窗口并自动选中该设备。
 - **拖入即发送**：已通过菜单选好设备后，把文件拖进窗口就直接发起发送，不再需要点“发送”。
 - **后台常驻**：macOS 用户级 launchd；Windows 真正 SCM 服务（LocalSystem，开机启动、失败恢复）。
-- **少依赖安装**：macOS App 内置 Python；Windows 安装器内置 Python，缺少 .NET 10 Desktop Runtime 时自动下载安装；目标机器不需要手工装环境。
+- **少依赖安装**：macOS App 内置 Python；Windows 安装器内置 Python，托盘使用 Windows 10/11 自带的 .NET Framework 4.8，**不使用 WebView2**，无需下载 .NET 运行时。
 - **隐身模式**：开启后停止局域网广播并让附近设备移除自己，别人看不到你、不能向你发请求；你仍能看到设备并主动发送。设置会持久化。
 - **接收位置可配置**：macOS 在设置窗口中更改接收文件夹，配置持久化并重启服务；Windows 服务当前固定使用 Public 目录。接收文件直接落盘，不再套日期子目录；重名自动加 `(1)`，不覆盖。
 - **手机加入**：桌面端生成二维码/访问码，手机浏览器无需安装即可收发；本地 UI 无外部资源。
@@ -38,14 +38,14 @@ AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端�
 
 ```text
 mac/                 macOS 原生 App、launchd 服务管理、构建脚本
-win/                 Windows 原生服务、WinForms 托盘、WebView2、NSIS 安装器
+win/                 Windows 原生服务、原生 WinForms 托盘、NSIS 安装器
 linux/               Linux 需求与未来实现目录
 android/             Android 需求与未来实现目录
 ios/                 iOS 需求与未来实现目录
 tv/                  TV 需求与未来实现目录（Android TV / tvOS）
 shared/              Python 核心、HTTP/发现协议、Web UI、测试
 docs/                设计、服务、蓝牙说明与截图
-licenses/            Python / PyInstaller / .NET / WebView2 等许可证
+licenses/            Python / PyInstaller / QR 等许可证
 dist/                本地构建产物（.gitignore，不提交）
 ```
 
@@ -80,7 +80,7 @@ DOTNET=/path/to/dotnet ./win/scripts/build-installer.sh
 # => dist/AirShare-0.2.0-Windows-Setup.exe
 ```
 
-构建机需要 .NET 10 SDK、MinGW-w64、NSIS；目标机器不需要手工安装 Python/.NET，安装器会在缺少 .NET 10 Desktop Runtime 时从 Microsoft 官方地址下载并静默安装。安装器需要管理员权限注册服务。详见 [`win/REQUIREMENTS.md`](win/REQUIREMENTS.md)。
+构建机需要 .NET SDK（用于编译 net48 参考程序集）、MinGW-w64、NSIS；目标机器需要 Windows 10/11 自带的 .NET Framework 4.8，不需要 Python、WebView2 或额外 .NET 运行时。安装器需要管理员权限注册服务。详见 [`win/REQUIREMENTS.md`](win/REQUIREMENTS.md)。
 
 > 仓库不提交 `dist/` 中的二进制安装包。构建产物、SHA256 和 Release 附件在本地生成；发布时上传到 Gitee Releases。
 
@@ -101,7 +101,7 @@ AirShare 面向**可信局域网**：无云盘中转、无账号、无遥测；�
 
 - 当前没有断点续传；单次最多 500 个文件；仅 IPv4。
 - 手机浏览器是运行中桌面服务的客户端；手机到手机直连需要等 Android/iOS 原生客户端。
-- Windows 包是在 macOS 上交叉构建的，尚未在真实 Windows 上做完整验收；首次部署请先测试服务、防火墙、WebView2、托盘提醒。
+- Windows 包是在 macOS 上交叉构建的，尚未在真实 Windows 上做完整验收；首次部署请先测试服务、防火墙、原生托盘和接收对话框。
 - macOS 已用 Developer ID 签名，但未 notarize；Windows 没有商业代码签名证书，SmartScreen 可能提示“未知发布者”。
 
 ## 许可

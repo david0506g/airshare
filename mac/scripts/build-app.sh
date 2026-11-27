@@ -31,6 +31,7 @@ if [[ "${1:-}" == "--rebuild-backend" || ! -x "$BACKEND_DIST/AirShareBackend" ]]
   fi
   "$PYTHON_BIN" -m PyInstaller --noconfirm --clean --onedir --name AirShareBackend \
     --paths "$SHARED_ROOT" \
+    --hidden-import airshare.qrcodegen \
     --add-data "$SHARED_ROOT/airshare/web:airshare/web" \
     --distpath "$REPO_ROOT/dist/backend" \
     --workpath "$REPO_ROOT/build/backend-work" \

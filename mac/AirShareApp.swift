@@ -6,7 +6,7 @@ import Darwin
 // MARK: - Constants
 
 private let backendLabel = "com.airshare.backend"
-private let appName = "AirShare"
+private let appName = "纸飞机"
 
 // MARK: - Small process helper
 
@@ -45,9 +45,9 @@ enum ServiceInstallError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingBackend:
-            return "应用内缺少 AirShare 后台程序。请重新安装 AirShare。"
+            return "应用内缺少 纸飞机 后台程序。请重新安装 纸飞机。"
         case .missingBuildToken:
-            return "应用内缺少后台版本标记。请重新安装 AirShare。"
+            return "应用内缺少后台版本标记。请重新安装 纸飞机。"
         case .launchctl(let message):
             return "无法启动后台服务：\(message)"
         case .fileSystem(let message):
@@ -433,7 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
           p { color:#687970; font-size:13px; line-height:1.7; margin:0; }
           @keyframes spin { to { transform:rotate(360deg); } }
         </style></head><body><div class="box"><div class="spinner"></div>
-        <h1>AirShare</h1><p>\(message)</p></div></body></html>
+        <h1>纸飞机</h1><p>\(message)</p></div></body></html>
         """
         webView.loadHTMLString(html, baseURL: nil)
     }
@@ -608,7 +608,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             loadErrorPage("后台进程没有在 30 秒内响应。")
             updateServiceLabels(running: false)
             showAlert(
-                title: "AirShare 后台服务未响应",
+                title: "纸飞机 后台服务未响应",
                 message: "后台服务已经安装，但暂时没有响应。可以查看日志，或在菜单中重新启动服务。",
                 buttons: ["好", "打开日志"],
                 actions: [nil, { [weak self] in self?.openLogs(nil) }]
@@ -662,8 +662,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             serviceStatusLabel?.title = running ? "状态：运行中" : "状态：未响应"
         }
         statusItem?.button?.toolTip = deviceHidden
-            ? "AirShare · 隐身中，别人看不到你"
-            : (running ? "AirShare · 后台服务运行中" : "AirShare · 服务未就绪")
+            ? "纸飞机 · 隐身中，别人看不到你"
+            : (running ? "纸飞机 · 后台服务运行中" : "纸飞机 · 服务未就绪")
     }
 
     // MARK: Install errors
@@ -672,7 +672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         loadErrorPage(error.localizedDescription)
         updateServiceLabels(running: false)
         showAlert(
-            title: "无法安装 AirShare 后台服务",
+            title: "无法安装 纸飞机 后台服务",
             message: error.localizedDescription,
             buttons: ["好", "打开日志"],
             actions: [nil, { [weak self] in self?.openLogs(nil) }]
@@ -697,13 +697,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
-            if let image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "AirShare") {
+            if let image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "纸飞机") {
                 image.isTemplate = true
                 button.image = image
             } else {
                 button.title = "A"
             }
-            button.toolTip = "AirShare · 后台服务运行中"
+            button.toolTip = "纸飞机 · 后台服务运行中"
         }
         let menu = NSMenu()
         menu.delegate = self
@@ -740,7 +740,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         devicesHeader.isEnabled = false
         menu.addItem(devicesHeader)
         if onlinePeers.isEmpty {
-            let empty = NSMenuItem(title: "未发现附近的 AirShare 设备", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: "未发现附近的 纸飞机 设备", action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
         } else {
@@ -776,7 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         menu.addItem(settingsItem)
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 AirShare", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出 纸飞机", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quitItem.target = NSApp
         menu.addItem(quitItem)
 
@@ -857,7 +857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         appMenu.addItem(showAll)
         appMenu.addItem(.separator())
 
-        let quit = NSMenuItem(title: "退出 AirShare", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "退出 纸飞机", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         appMenu.addItem(quit)
 
