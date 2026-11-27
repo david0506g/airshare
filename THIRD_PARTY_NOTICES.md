@@ -74,15 +74,18 @@ operating system and are not redistributed by AirShare.
 AirShare uses only fonts already installed by the operating system. No font
 files are redistributed.
 
-## Microsoft .NET 8 (Windows tray application)
+## Microsoft .NET 10 (Windows tray application)
 
-The Windows tray application is published self-contained and includes the
-Microsoft .NET 8 runtime and Windows Desktop runtime.
+The Windows tray application targets .NET 10 and is published
+framework-dependent. The Microsoft .NET 10 Desktop Runtime is **not**
+redistributed inside the AirShare installer. When it is missing, the installer
+downloads the official Microsoft Windows Desktop Runtime installer, verifies
+its Authenticode signature, and installs it silently.
 
-- License: MIT
-- Copyright (c) .NET Foundation and Contributors
+- App/runtime license: MIT, Copyright (c) .NET Foundation and Contributors
 - Full license: `win/licenses/DotNet-LICENSE.txt`
 - Third-party notices: `win/licenses/DotNet-ThirdPartyNotices.txt`
+- Runtime download: <https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe>
 
 ## Microsoft WebView2 SDK (Windows tray application)
 

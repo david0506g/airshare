@@ -29,7 +29,7 @@ AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端�
 - **菜单栏直达设备**：macOS 发送窗口默认 640×540、只显示发送区；菜单栏直接列出附近设备，选中后打开窗口并自动选中该设备。
 - **拖入即发送**：已通过菜单选好设备后，把文件拖进窗口就直接发起发送，不再需要点“发送”。
 - **后台常驻**：macOS 用户级 launchd；Windows 真正 SCM 服务（LocalSystem，开机启动、失败恢复）。
-- **自包含**：macOS App 内置 Python；Windows 安装器内置 Python/.NET；目标机器不需要安装 Python。
+- **少依赖安装**：macOS App 内置 Python；Windows 安装器内置 Python，缺少 .NET 10 Desktop Runtime 时自动下载安装；目标机器不需要手工装环境。
 - **接收位置可配置**：macOS 在设置窗口中更改接收文件夹，配置持久化并重启服务；Windows 服务当前固定使用 Public 目录。
 - **手机加入**：桌面端生成二维码/访问码，手机浏览器无需安装即可收发；本地 UI 无外部资源。
 
@@ -79,7 +79,7 @@ DOTNET=/path/to/dotnet ./win/scripts/build-installer.sh
 # => dist/AirShare-0.2.0-Windows-Setup.exe
 ```
 
-构建机需要 .NET 8 SDK、MinGW-w64、NSIS；目标机器不需要 Python/.NET/命令行。安装器需要管理员权限注册服务。详见 [`win/REQUIREMENTS.md`](win/REQUIREMENTS.md)。
+构建机需要 .NET 10 SDK、MinGW-w64、NSIS；目标机器不需要手工安装 Python/.NET，安装器会在缺少 .NET 10 Desktop Runtime 时从 Microsoft 官方地址下载并静默安装。安装器需要管理员权限注册服务。详见 [`win/REQUIREMENTS.md`](win/REQUIREMENTS.md)。
 
 > 仓库不提交 `dist/` 中的二进制安装包。构建产物、SHA256 和 Release 附件在本地生成；发布时上传到 Gitee Releases。
 

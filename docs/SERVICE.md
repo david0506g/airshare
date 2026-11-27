@@ -74,7 +74,7 @@ rm -rf "$HOME/Library/Application Support/AirShare/backend"
 
 ### 安装内容
 
-Windows 安装包自带 Python 3.13 嵌入运行时和 .NET 8 运行时，**目标电脑不需要安装 Python、.NET 或命令行工具**。
+Windows 安装包自带 Python 3.13 嵌入运行时，**不内置 .NET 运行时**；安装器会检查 .NET 10 Desktop Runtime，缺失时从 Microsoft 官方地址下载并静默安装。目标电脑不需要手工装 Python/.NET/命令行。
 
 | 内容 | 路径 |
 | --- | --- |
@@ -127,7 +127,7 @@ pythonw.exe -m airshare --no-browser --service-mode \
 
 ### 托盘界面
 
-托盘程序 `AirShareTray.exe` 是 .NET 8 WinForms 原生程序：
+托盘程序 `AirShareTray.exe` 是 .NET 10 WinForms 原生程序（framework-dependent）：
 
 - 使用 `NotifyIcon` 常驻任务栏；
 - 使用 Microsoft Edge WebView2 控件承载同一套 AirShare UI；

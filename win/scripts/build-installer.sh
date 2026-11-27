@@ -1,6 +1,6 @@
 #!/bin/bash
 # Cross-build the native Windows tray + service installer from macOS/Linux.
-# Requires: .NET 8 SDK, MinGW-w64, NSIS (makensis), unzip.
+# Requires: .NET 10 SDK, MinGW-w64, NSIS (makensis), unzip.
 set -euo pipefail
 WIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$WIN_ROOT/.." && pwd)"
@@ -37,6 +37,7 @@ rm -rf "$WIN_ROOT/tray/publish"
 "$DOTNET" publish "$WIN_ROOT/tray/AirShareTray.csproj" \
   -c Release -o "$WIN_ROOT/tray/publish" \
   -p:EnableWindowsTargeting=true \
+  -p:SelfContained=false \
   -p:DebugType=None -p:DebugSymbols=false
 cp -R "$WIN_ROOT/tray/publish/." "$STAGE/tray/"
 
@@ -48,6 +49,7 @@ cp "$REPO_ROOT/licenses/Windows-Python-LICENSE.txt" "$STAGE/runtime/LICENSE-PYTH
 
 echo "==> 复制安装辅助文件"
 cp "$WIN_ROOT/vendor/MicrosoftEdgeWebview2Setup.exe" "$STAGE/"
+cp "$WIN_ROOT/installer/Ensure-DotNet.ps1" "$STAGE/"
 cp "$WIN_ROOT/README-Windows.txt" "$STAGE/README.txt"
 cp "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/README-THIRD-PARTY.md"
 cp "$REPO_ROOT/LICENSE" "$STAGE/LICENSE.txt"

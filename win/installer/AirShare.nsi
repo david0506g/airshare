@@ -104,6 +104,7 @@ Section "AirShare" SEC_MAIN
   File /r "${STAGE}\runtime\*.*"
   SetOutPath "$INSTDIR"
   File "${STAGE}\MicrosoftEdgeWebview2Setup.exe"
+  File "${STAGE}\Ensure-DotNet.ps1"
   File "${STAGE}\README.txt"
   File "${STAGE}\README-THIRD-PARTY.md"
   File "${STAGE}\LICENSE.txt"
@@ -125,6 +126,17 @@ Section "AirShare" SEC_MAIN
     ${If} $1 != 0
       MessageBox MB_ICONEXCLAMATION "WebView2 运行时没有安装成功。AirShare 界面需要它；请连接网络后重新运行安装程序，或手动安装 Microsoft Edge WebView2 Runtime。"
     ${EndIf}
+  ${EndIf}
+
+  ; .NET 10 Desktop Runtime is not bundled. Check it, and install the official
+  ; Microsoft runtime on demand. Offline installs fail with a clear instruction.
+  DetailPrint "正在检查 .NET 10 Desktop Runtime…"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\Ensure-DotNet.ps1"'
+  Pop $0
+  Delete "$INSTDIR\Ensure-DotNet.ps1"
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "AirShare 需要 .NET 10 Desktop Runtime（Windows Desktop Runtime 10.x）。$\r$\n$\r$\n自动下载/安装失败。请连接网络后重新运行安装程序，或先手动安装：$\r$\nhttps://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe"
+    Abort
   ${EndIf}
 
   ; True Windows service, local system account, automatic startup.

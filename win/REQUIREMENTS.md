@@ -18,7 +18,7 @@
 | 系统 | Windows 10/11 x64 |
 | 安装权限 | 管理员（注册 SCM 服务、防火墙、Program Files） |
 | 目标依赖 | 无 Python、无 .NET、无命令行；WebView2 由安装器补齐 |
-| 构建机 | macOS/Linux 交叉构建：.NET 8 SDK、MinGW-w64、NSIS |
+| 构建机 | macOS/Linux 交叉构建：.NET 10 SDK、MinGW-w64、NSIS |
 | 安装位置 | `C:\Program Files\AirShare` |
 | 代码签名 | 暂未配置 Windows 证书；SmartScreen 风险需在发布前解决 |
 
@@ -44,7 +44,8 @@
 
 ### 托盘与 UI
 
-- `AirShareTray.exe` 为 .NET 8 WinForms 原生程序，使用 `NotifyIcon`；主窗口嵌入 WebView2。
+- `AirShareTray.exe` 为 .NET 10 WinForms 原生程序（framework-dependent），使用 `NotifyIcon`；主窗口嵌入 WebView2。
+- 安装器不内置 .NET 运行时，而是检查 `Microsoft.WindowsDesktop.App` 10.x，缺失时下载官方 Desktop Runtime 并静默安装。
 - 关闭主窗口只隐藏到托盘；托盘双击/菜单可重新打开。
 - 托盘菜单：打开 AirShare、打开接收文件夹、查看日志、重新连接、登录时启动托盘、退出托盘。
 - WebView2 只加载 `127.0.0.1` 本地 UI，不打开外部浏览器。
@@ -88,7 +89,7 @@
 - 日志写 `C:\ProgramData\AirShare\service.log`；Python 写 `airshare.log`。
 - 静态 MinGW runtime，无目标机编译器依赖。
 
-### 托盘（.NET 8 WinForms）
+### 托盘（.NET 10 WinForms，框架依赖）
 
 - `WebView2` NuGet；自包含 win-x64 发布。
 - `NotifyIcon`、`ContextMenuStrip`、`ShowInTaskbar`、`FormClosing` 隐藏。
@@ -113,6 +114,7 @@
 - 不自动接收；一次性 token；路径穿越防护。
 - 服务账户 LocalSystem 是权衡：换取真正开机后台服务，代价是文件在 Public。
 - 安装包未签名；发布前应配置 Authenticode/EV 证书，避免 SmartScreen。
+- .NET 10 Desktop Runtime 不随安装包分发；首次安装缺失时需要联网下载，离线环境需预装。
 - WebView2 是系统组件，不是外部浏览器；完全离线场景需要预装运行时。
 
 ## 7. 验收清单
@@ -132,5 +134,6 @@
 
 - 未在真实 Windows 上执行本轮提醒逻辑验收。
 - WebView2 bootstrapper 需要网络；离线安装包需内置 Fixed Version Runtime。
+- .NET 10 Desktop Runtime 同样需要网络下载；离线环境需预先安装。
 - 标准用户由 IT 代装时的 Run 键归属需要专门处理（all-users Startup shortcut 或 per-user registration）。
 - 旧版历史不迁移，只保留旧接收文件。
