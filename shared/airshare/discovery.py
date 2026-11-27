@@ -150,12 +150,14 @@ class DiscoveryService:
         info_provider: Callable[[], Dict[str, Any]],
         port: int = 0,
         registry: Optional[PeerRegistry] = None,
+        visible_provider: Optional[Callable[[], bool]] = None,
     ) -> None:
         self.device_id = device_id
         self.http_port = http_port
         self.info_provider = info_provider
         self.port = port
         self.registry = registry or PeerRegistry()
+        self._visible_provider = visible_provider
         self._stop = threading.Event()
         self._listen_sock: Optional[socket.socket] = None
         self._threads: List[threading.Thread] = []
@@ -185,8 +187,16 @@ class DiscoveryService:
         for thread in self._threads:
             thread.join(timeout=1.5)
 
+    def _is_visible(self) -> bool:
+        return self._visible_provider is None or bool(self._visible_provider())
+
     def announce_now(self) -> None:
-        self._send_announcement()
+        if self._is_visible():
+            self._send_announcement()
+
+    def go_offline_now(self) -> None:
+        """Tell peers to remove us immediately when entering stealth mode."""
+        self._send_goodbye()
 
     def _open_listener(self) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -276,7 +286,8 @@ class DiscoveryService:
         self._stop.wait(0.35)
         while not self._stop.is_set():
             try:
-                self._send_announcement()
+                if self._is_visible():
+                    self._send_announcement()
                 self.registry.remove_stale()
             except Exception:
                 log.exception("Discovery announcement failed")

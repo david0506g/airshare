@@ -30,7 +30,7 @@ v0.2 把“界面”和“后台传输服务”拆开：
 
 Windows 服务以 LocalSystem 运行时，后端把 `/api/state.device.managed_service` 设为 `true`；前端据此隐藏“打开接收文件夹”和文件管理器按钮，所有本机文件操作改由托盘程序完成，避免在 Session 0 中调用 `os.startfile`。
 
-接收请求提醒不依赖页面是否可见：macOS 的 launchd 服务用 `--notify-desktop` 在收到新 offer 时激活 App，App 再轮询 `/api/state`、显示窗口和系统通知；Windows 托盘进程每 1.8 秒轮询待确认请求，弹托盘提醒、响铃并把窗口带到前台，再通过 `window.__airshareRefresh` 让页面立即刷新出确认框。这样即使窗口隐藏，用户也不会漏掉请求。
+接收请求提醒不依赖页面是否可见：macOS 的 launchd 服务用 `--notify-desktop` 在收到新 offer 时激活 App，App 轮询 `/api/state` 后只显示右下角原生接收面板；Windows 托盘进程每 1.8 秒轮询待确认请求并显示原生对话框。主窗口和 WebView 确认框都不会因为接收而弹出。
 
 选择“每个桌面端一个本地 Web 服务”的原因：
 
@@ -98,7 +98,7 @@ pending → accepted → receiving → completed
 2. 用户点“接收文件”时：
    - 检查 5 分钟确认窗口是否过期；
    - 检查目标磁盘剩余空间；
-   - 在下载目录创建独立的新文件夹（永远不覆盖已有文件）；
+   - 直接把文件写入下载目录，不再创建带日期的传输文件夹；同名文件自动加 (1)，永远不覆盖已有文件；
    - 为每个文件计算清洗后的目标路径。
 3. 发送方开始逐个文件 PUT；接收端写入同目录的隐藏 `.airshare-part` 临时文件，完成后原子重命名。
 4. 全部完成后自动归档；发送方会收到完成确认。
@@ -134,6 +134,7 @@ pending → accepted → receiving → completed
 | GET | `/api/incoming/{id}/download.zip` | 下载多文件 ZIP |
 | POST | `/api/transfers/{id}/reveal` | 打开本机接收文件夹 |
 | POST | `/api/peers/add` | 手动添加设备 |
+| POST | `/api/visibility` | 切换隐身模式 |
 
 除 `/api/session*`、`/api/public/info`、静态资源和 `/api/peer/*` 外，远程请求均需会话 Cookie。所有修改类 UI 请求还必须带 `X-AirShare-Request: 1`，并且同源 `Origin` 校验可阻止跨站请求伪造。
 
@@ -152,11 +153,12 @@ pending → accepted → receiving → completed
 
 ## 5. 文件系统安全
 
-- 使用本机新建的接收目录作为根；最终路径必须位于该根之下。
+- 隐身时 Discovery 停止广播并发送 bye，但继续监听；`receive_offer` 直接拒绝。
+- 使用本机接收目录作为根；最终路径必须位于该根之下。
 - `..` 段、空段、绝对路径前缀都被丢弃。
 - Windows 保留名（`CON`、`NUL`、`COM1` 等）、非法字符、尾部点/空格、超长文件名会被清洗。
 - 最多 16 层目录，总相对路径长度控制在 170 字符内，减少 Windows 长路径问题。
-- 同名文件在清单内部做后缀消歧；整个传输再套一层新文件夹，避免与已有文件冲突。
+- 同名文件在清单内部做后缀消歧；写入接收目录时再与磁盘和进行中的传输比较，重名自动加 (1)，不套日期子目录。
 - 接收完成后拒绝覆盖已完成的同一文件；并发上传只允许一个索引。
 - `GET` 下载会在服务端重新校验解析后的真实路径仍位于接收根目录。
 - 文件写入先使用隐藏临时文件，再 `os.replace` 原子完成；中断时会尽力清理。

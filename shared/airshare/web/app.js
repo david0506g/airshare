@@ -475,13 +475,14 @@
     $("#self-avatar").textContent = initials(device.name);
     $("#app-version").textContent = `v${(S.data.app && S.data.app.version) || "0.1.0"}`;
     const label = $("#network-label");
+    const hiddenSuffix = device.hidden ? " · 隐身中" : "";
     if (S.data.local) {
       const hasNetwork = Boolean(device.lan_urls && device.lan_urls.length);
-      label.textContent = peers.length
+      label.textContent = (peers.length
         ? `${peers.length} 台设备在线`
-        : hasNetwork ? "正在寻找附近设备" : "未检测到局域网";
+        : hasNetwork ? "正在寻找附近设备" : "未检测到局域网") + hiddenSuffix;
     } else {
-      label.textContent = `已加入 ${device.name || "这台电脑"}`;
+      label.textContent = `已加入 ${device.name || "这台电脑"}${hiddenSuffix}`;
     }
     const invite = $("#invite-btn");
     if (invite) invite.hidden = !S.data.local;
@@ -824,7 +825,7 @@
         ${shown.map((file) => `<div class="request-file">${svgIcon("i-file")}<span title="${esc(file.relative_path || file.name)}">${esc(file.relative_path || file.name)}</span><em>${esc(formatBytes(file.size))}</em></div>`).join("")}
         ${more > 0 ? `<div class="request-file"><span class="muted">还有 ${more} 个文件…</span></div>` : ""}
       </div>
-      <p class="request-save-note">${svgIcon("i-folder")}整个传输会放进一个新文件夹，不会覆盖已有文件。只有你点下“接收文件”后，对方才能开始发送。${S.data.local ? "" : " 接收完成后，从“最近传输”把它下载到手机。"}</p>`;
+      <p class="request-save-note">${svgIcon("i-folder")}文件会直接保存到接收文件夹；重名文件自动加 (1)，不会覆盖已有文件。只有你点下“接收文件”后，对方才能开始发送。${S.data.local ? "" : " 接收完成后，从“最近传输”把它下载到手机。"}</p>`;
   }
 
   async function respondRequest(accept) {
@@ -986,6 +987,8 @@
     $("#settings-remote").hidden = local;
     if (local) {
       $("#device-name-input").value = device.name || "";
+      const hiddenToggle = $("#hidden-toggle");
+      if (hiddenToggle) hiddenToggle.checked = Boolean(device.hidden);
       $("#downloads-name").textContent = device.download_dir_name || "AirShare";
       const urls = device.lan_urls || [];
       $("#settings-address").textContent = urls.length ? urls.map((u) => u.url).join("  ") : "未检测到";
@@ -1382,6 +1385,22 @@
     });
     $("#settings-invite").addEventListener("click", openInvite);
     $("#settings-open-folder").addEventListener("click", openDownloadFolder);
+    $("#hidden-toggle")?.addEventListener("change", async (event) => {
+      const checkbox = event.currentTarget;
+      const hidden = Boolean(checkbox.checked);
+      checkbox.disabled = true;
+      try {
+        const result = await api("/api/visibility", { method: "POST", json: { hidden } });
+        if (S.data && S.data.device) S.data.device.hidden = Boolean(result.hidden);
+        toast(hidden ? "已隐身，别人看不到你" : "已恢复可见");
+        await refreshState();
+      } catch (error) {
+        checkbox.checked = !hidden;
+        toast(error.message || "切换隐身失败", "error");
+      } finally {
+        checkbox.disabled = false;
+      }
+    });
     $("#change-downloads")?.addEventListener("click", () => {
       if (!hasNativeShellBridge()) return;
       window.webkit.messageHandlers.nativeShell.postMessage({ action: "chooseDownloadsFolder" });

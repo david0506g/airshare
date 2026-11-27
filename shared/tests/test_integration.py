@@ -197,7 +197,7 @@ class AirShareIntegrationTest(unittest.TestCase):
         done = [item for item in state_b["incoming"] if item["id"] == incoming["id"]][0]
         self.assertEqual(done["status"], "completed")
         self.assertEqual(done["progress"], 100)
-        saved = self.b.download_dir / done["folder_name"] / "项目资料" / "report.txt"
+        saved = self.b.download_dir / "项目资料" / "report.txt"
         self.assertTrue(saved.is_file())
         self.assertEqual(saved.read_bytes(), content)
 
@@ -206,6 +206,83 @@ class AirShareIntegrationTest(unittest.TestCase):
         self.assertEqual(completed["status"], "completed")
         history = [item for item in state_a["history"] if item["id"] == transfer["id"]][0]
         self.assertEqual(history["status"], "completed")
+
+    def test_duplicate_received_names_are_renamed_without_extra_folder(self):
+        def receive(name: str, content: bytes) -> None:
+            transfer = self.create_offer(
+                [{"name": name, "relative_path": name, "size": len(content)}]
+            )
+            incoming = self.pending_on_b(transfer["id"])
+            self.accept_on_b(incoming["id"])
+            self.outgoing_on_a(transfer["id"], "accepted")
+            status, body, _ = http_json(
+                self.a.http_port,
+                "PUT",
+                f"/api/outbox/{transfer['id']}/files/0",
+                raw=content,
+            )
+            self.assertEqual(status, 200, body)
+            done = [
+                item
+                for item in self.state(self.b)["incoming"]
+                if item["id"] == incoming["id"]
+            ][0]
+            self.assertEqual(done["status"], "completed")
+            return str(done["files"][0].get("name", ""))
+
+        first = b"first duplicate\n"
+        second = b"second duplicate\n"
+        receive("重复文件.txt", first)
+        receive("重复文件.txt", second)
+        self.assertEqual((self.b.download_dir / "重复文件.txt").read_bytes(), first)
+        self.assertEqual((self.b.download_dir / "重复文件 (1).txt").read_bytes(), second)
+        # No dated per-transfer folder is created.
+        self.assertEqual([path.name for path in self.b.download_dir.iterdir() if path.is_dir()], [])
+
+    def test_hidden_rejects_incoming_but_still_allows_outgoing(self):
+        status, body, _ = http_json(
+            self.b.http_port, "POST", "/api/visibility", {"hidden": True}
+        )
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["hidden"])
+        self.assertTrue(self.state(self.b)["device"]["hidden"])
+
+        offer = {
+            "sender": {
+                "id": self.a.device_id,
+                "name": "Alice 的 Mac",
+                "platform": "macOS",
+            },
+            "files": [{"name": "secret.txt", "relative_path": "secret.txt", "size": 1}],
+        }
+        status, body, _ = http_json(self.b.http_port, "POST", "/api/peer/offers", offer)
+        self.assertEqual(status, 403, body)
+        self.assertIn("隐身", str(body.get("error", "")))
+        self.assertFalse(
+            [item for item in self.state(self.b)["incoming"] if item["status"] == "pending"]
+        )
+
+        # B is hidden from discovery, but an explicitly known peer can still
+        # receive B's outgoing offer. Being hidden only blocks incoming.
+        peer_a = self.b.add_manual_peer(f"127.0.0.1:{self.a.http_port}")
+        status, body, _ = http_json(
+            self.b.http_port,
+            "POST",
+            "/api/outbox",
+            {
+                "peer_id": peer_a["id"],
+                "files": [{"name": "hello.txt", "relative_path": "hello.txt", "size": 5}],
+            },
+        )
+        self.assertEqual(status, 201, body)
+
+        def find_pending():
+            for item in self.state(self.a)["incoming"]:
+                if item["status"] == "pending" and item["peer_name"] == "Bob 的 Windows":
+                    return item
+            return None
+
+        self.assertIsNotNone(self.wait_for(find_pending))
 
     def test_decline_is_reported_to_sender(self):
         transfer = self.create_offer(
@@ -248,9 +325,7 @@ class AirShareIntegrationTest(unittest.TestCase):
             raw=content,
         )
         self.assertEqual(status, 200, body)
-        state_b = self.state(self.b)
-        done = [item for item in state_b["incoming"] if item["id"] == incoming["id"]][0]
-        saved = self.b.download_dir / done["folder_name"] / "escape.txt"
+        saved = self.b.download_dir / "escape.txt"
         self.assertTrue(saved.is_file())
         self.assertFalse((self.temp / "escape.txt").exists())
 

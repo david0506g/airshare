@@ -164,7 +164,7 @@ final class IncomingPanelController: NSObject {
         accepted = true
         acceptButton.isEnabled = false
         declineButton.isEnabled = false
-        statusLabel.stringValue = "正在创建接收文件夹…"
+        statusLabel.stringValue = "正在准备接收…"
         statusLabel.isHidden = false
         post("accept") { [weak self] ok, message in
             guard let self else { return }

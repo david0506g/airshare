@@ -5,6 +5,7 @@ using System.IO;
 using System.Media;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,6 +24,7 @@ namespace AirShareTray
         private readonly NotifyIcon _notifyIcon;
         private readonly ContextMenuStrip _trayMenu;
         private readonly ToolStripMenuItem _statusMenuItem;
+        private readonly ToolStripMenuItem _hiddenMenuItem;
         private readonly ToolStripMenuItem _autoStartMenuItem;
         private readonly System.Windows.Forms.Timer _healthTimer;
         private readonly System.Windows.Forms.Timer _incomingTimer;
@@ -40,6 +42,7 @@ namespace AirShareTray
         private bool _closeHintShown;
         private bool _incomingPollBusy;
         private bool _webViewInitializing;
+        private bool _hidden;
         private IncomingDialog? _incomingDialog;
         private string _baseUrl = "http://127.0.0.1:47824/";
         private string _lastNavigatedUrl = "";
@@ -84,6 +87,9 @@ namespace AirShareTray
             _trayMenu.Items.Add(open);
             _statusMenuItem = new ToolStripMenuItem("后台服务：正在连接…") { Enabled = false };
             _trayMenu.Items.Add(_statusMenuItem);
+            _hiddenMenuItem = new ToolStripMenuItem("隐身（别人看不到我）");
+            _hiddenMenuItem.Click += async (_, _) => await ToggleHiddenAsync();
+            _trayMenu.Items.Add(_hiddenMenuItem);
             _trayMenu.Items.Add(new ToolStripSeparator());
             _trayMenu.Items.Add(new ToolStripMenuItem("打开接收文件夹", null, (_, _) => OpenReceivedFolder()));
             _trayMenu.Items.Add(new ToolStripMenuItem("查看后台日志", null, (_, _) => OpenLog()));
@@ -266,6 +272,16 @@ namespace AirShareTray
                 using var response = await _http.GetAsync(_baseUrl + "api/state");
                 if (!response.IsSuccessStatusCode) return;
                 using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                if (document.RootElement.TryGetProperty("device", out var device) &&
+                    device.TryGetProperty("hidden", out var hiddenElement) &&
+                    (hiddenElement.ValueKind == JsonValueKind.True || hiddenElement.ValueKind == JsonValueKind.False))
+                {
+                    var hidden = hiddenElement.GetBoolean();
+                    if (IsHandleCreated && !IsDisposed)
+                    {
+                        BeginInvoke(new Action(() => UpdateHiddenState(hidden)));
+                    }
+                }
                 if (!document.RootElement.TryGetProperty("incoming", out var incoming) ||
                     incoming.ValueKind != JsonValueKind.Array)
                 {
@@ -297,6 +313,44 @@ namespace AirShareTray
             finally
             {
                 _incomingPollBusy = false;
+            }
+        }
+
+        private void UpdateHiddenState(bool hidden)
+        {
+            _hidden = hidden;
+            _hiddenMenuItem.Checked = hidden;
+            _notifyIcon.Text = hidden ? "AirShare · 隐身中" : "AirShare 文件传输";
+        }
+
+        private async Task ToggleHiddenAsync()
+        {
+            if (!_serviceOnline) return;
+            var desired = !_hidden;
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "api/visibility");
+                request.Headers.Add("X-AirShare-Request", "1");
+                request.Content = new StringContent(
+                    JsonSerializer.Serialize(new { hidden = desired }),
+                    Encoding.UTF8,
+                    "application/json");
+                using var response = await _http.SendAsync(request);
+                var body = await response.Content.ReadAsStringAsync();
+                if (!response.IsSuccessStatusCode)
+                {
+                    MessageBox.Show(this, "无法切换隐身模式：后台服务没有接受请求。", "AirShare",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                using var document = JsonDocument.Parse(body);
+                var hidden = document.RootElement.TryGetProperty("hidden", out var value) && value.GetBoolean();
+                UpdateHiddenState(hidden);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "无法切换隐身模式：" + ex.Message, "AirShare",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 

@@ -12,10 +12,10 @@
   <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <script src="/static/boot.js?v=0.2.7"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.2.7">
-  <script src="/static/qrcode.js?v=0.2.7" defer></script>
-  <script src="/static/app.js?v=0.2.7" defer></script>
+  <script src="/static/boot.js?v=0.2.9"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=0.2.9">
+  <script src="/static/qrcode.js?v=0.2.9" defer></script>
+  <script src="/static/app.js?v=0.2.9" defer></script>
 </head>
 <body>
   <svg class="svg-defs" aria-hidden="true" focusable="false">
@@ -332,6 +332,7 @@
           <input class="text-input" id="device-name-input" type="text" maxlength="40" autocomplete="off">
           <button class="btn btn-ghost btn-sm" type="button" id="save-name">保存</button>
         </div>
+        <div class="settings-row settings-row-stealth"><span>隐身模式<small class="settings-hint">别人看不到你，但你可以主动发送</small></span><label class="switch"><input id="hidden-toggle" type="checkbox"><span class="switch-track" aria-hidden="true"></span></label></div>
         <div class="settings-row"><span>接收文件夹</span><span class="settings-folder-value"><strong id="downloads-name">AirShare</strong><button class="text-link" type="button" id="change-downloads" hidden>更改…</button></span></div>
         <div class="settings-row"><span>局域网地址</span><strong id="settings-address">—</strong></div>
         <div class="settings-row"><span>设备 ID</span><strong class="mono" id="settings-device-id">—</strong></div>

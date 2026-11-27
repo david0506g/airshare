@@ -320,6 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var incomingPollInFlight = false
     private var alertedIncoming = Set<String>()
     private var onlinePeers: [[String: Any]] = []
+    private var deviceHidden = false
     private var incomingQueue: [[String: Any]] = []
     private var incomingPanel: IncomingPanelController?
     private var pendingPeerSelection: String?
@@ -485,12 +486,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             var fresh: [[String: Any]] = []
             var pendingIDs = Set<String>()
             var peers: [[String: Any]] = []
+            var hiddenFlag = false
             var gotState = false
             if (response as? HTTPURLResponse)?.statusCode == 200, let data,
                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 gotState = true
                 if let list = object["peers"] as? [[String: Any]] {
                     peers = list.filter { ($0["online"] as? Bool) == true }
+                }
+                if let device = object["device"] as? [String: Any],
+                   let hidden = device["hidden"] as? Bool {
+                    hiddenFlag = hidden
                 }
                 if let incoming = object["incoming"] as? [[String: Any]] {
                     for item in incoming {
@@ -505,7 +511,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             }
             DispatchQueue.main.async {
                 self.incomingPollInFlight = false
-                if gotState { self.onlinePeers = peers }
+                if gotState {
+                    self.onlinePeers = peers
+                    if self.deviceHidden != hiddenFlag {
+                        self.deviceHidden = hiddenFlag
+                        self.rebuildStatusMenu()
+                        self.updateServiceLabels(running: self.manager.isServiceLoaded)
+                    }
+                }
                 guard !fresh.isEmpty else { return }
                 self.alertedIncoming.formUnion(pendingIDs)
                 for item in fresh { self.enqueueIncoming(item) }
@@ -632,8 +645,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     private func updateServiceLabels(running: Bool) {
         statusLabel?.title = running ? "后台服务运行中" : "后台服务未就绪"
-        serviceStatusLabel?.title = running ? "状态：运行中" : "状态：未响应"
-        statusItem?.button?.toolTip = running ? "AirShare · 后台服务运行中" : "AirShare · 服务未就绪"
+        if deviceHidden {
+            serviceStatusLabel?.title = running ? "状态：运行中 · 隐身" : "状态：未响应 · 隐身"
+        } else {
+            serviceStatusLabel?.title = running ? "状态：运行中" : "状态：未响应"
+        }
+        statusItem?.button?.toolTip = deviceHidden
+            ? "AirShare · 隐身中，别人看不到你"
+            : (running ? "AirShare · 后台服务运行中" : "AirShare · 服务未就绪")
     }
 
     // MARK: Install errors
@@ -692,6 +711,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         serviceStatusLabel = NSMenuItem(title: "状态：检查中…", action: nil, keyEquivalent: "")
         serviceStatusLabel.isEnabled = false
         menu.addItem(serviceStatusLabel)
+
+        let hiddenItem = NSMenuItem(
+            title: deviceHidden ? "隐身中（别人看不到我）" : "隐身（别人看不到我）",
+            action: #selector(toggleHidden(_:)),
+            keyEquivalent: ""
+        )
+        hiddenItem.target = self
+        hiddenItem.state = deviceHidden ? .on : .off
+        menu.addItem(hiddenItem)
         menu.addItem(.separator())
 
         let devicesHeader = NSMenuItem(title: "附近设备", action: nil, keyEquivalent: "")
@@ -752,6 +780,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         menu.addItem(quitItem)
 
         statusLabel = serviceStatusLabel
+    }
+
+    @objc private func toggleHidden(_ sender: NSMenuItem) {
+        let desired = !deviceHidden
+        guard let url = URL(string: "api/visibility", relativeTo: manager.currentBaseURL()) else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 6
+        request.setValue("1", forHTTPHeaderField: "X-AirShare-Request")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["hidden": desired])
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            guard let self else { return }
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            var resultHidden = desired
+            if (200...299).contains(code), let data,
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let value = object["hidden"] as? Bool {
+                resultHidden = value
+            }
+            DispatchQueue.main.async {
+                guard (200...299).contains(code) else {
+                    self.showAlert(
+                        title: "无法切换隐身模式",
+                        message: "后台服务暂时没有响应。请稍后重试，或重新启动服务。",
+                        buttons: ["好"],
+                        actions: [nil]
+                    )
+                    return
+                }
+                self.deviceHidden = resultHidden
+                self.rebuildStatusMenu()
+                self.updateServiceLabels(running: self.manager.isServiceLoaded)
+            }
+        }.resume()
     }
 
     func menuWillOpen(_ menu: NSMenu) {

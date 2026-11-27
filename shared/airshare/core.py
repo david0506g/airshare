@@ -15,7 +15,6 @@ import webbrowser
 import zipfile
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
@@ -74,10 +73,6 @@ def _is_loopback(address: str) -> bool:
 
 def _now() -> float:
     return time.time()
-
-
-def _folder_stamp() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H-%M")
 
 
 class SessionAuth:
@@ -188,6 +183,7 @@ class AirShareCore:
         self.platform = platform_label()
         self.version = VERSION
         self.started_at = _now()
+        self.hidden = bool(self.prefs.get("hidden", False))
 
         self.access_code = access_code or f"{secrets.randbelow(1_000_000):06d}"
         if not (len(self.access_code) == 6 and self.access_code.isdigit()):
@@ -228,6 +224,7 @@ class AirShareCore:
             info_provider=self.public_info,
             port=self.discovery_port,
             registry=self.registry,
+            visible_provider=lambda: not self.hidden,
         )
         try:
             self._discovery.start()
@@ -334,6 +331,7 @@ class AirShareCore:
             "access_code": self.access_code if local else None,
             "join_url": self.join_url() if local else None,
             "managed_service": self.managed_service,
+            "hidden": self.hidden,
             "started_at": self.started_at,
         }
         return {
@@ -357,6 +355,19 @@ class AirShareCore:
         if self._discovery:
             self._discovery.announce_now()
         return cleaned
+
+    def set_hidden(self, hidden: bool) -> bool:
+        with self._lock:
+            self.hidden = bool(hidden)
+            self.prefs.set("hidden", self.hidden)
+            discovery = self._discovery
+        if discovery:
+            if self.hidden:
+                discovery.go_offline_now()
+            else:
+                discovery.announce_now()
+        log.info("Stealth mode %s", "enabled" if self.hidden else "disabled")
+        return self.hidden
 
     def refresh_peers(self) -> None:
         if self._discovery:
@@ -797,6 +808,8 @@ class AirShareCore:
 
     # ------------------------------------------------------------------ incoming offers
     def receive_offer(self, remote_ip: str, payload: Any) -> Dict[str, Any]:
+        if self.hidden:
+            raise ServiceError("对方正在隐身，暂时不能接收文件", 403)
         if not isinstance(payload, dict):
             raise ServiceError("请求格式不正确")
         sender = payload.get("sender")
@@ -887,32 +900,37 @@ class AirShareCore:
                 free = total
             if free < total + 64 * 1024 * 1024:
                 raise ServiceError("接收文件夹所在磁盘空间不足", 507)
-            folder_name = clean_file_name(
-                f"{transfer.peer_name} {_folder_stamp()}", "AirShare 文件"
-            )
-            base = self.download_dir / folder_name
-            suffix = 1
-            while base.exists():
-                suffix += 1
-                base = self.download_dir / f"{folder_name} ({suffix})"
             try:
-                base.mkdir(parents=True, exist_ok=False)
+                self.download_dir.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
                 raise ServiceError(f"无法创建接收文件夹：{exc}") from exc
+            base = self.download_dir
             used_paths = set()
+            # Other accepted transfers have reserved paths but not necessarily
+            # files on disk yet, so include them in the duplicate check.
+            for other in self._transfers.values():
+                if other.id == transfer.id or other.direction != "in":
+                    continue
+                if other.status not in {"accepted", "receiving"}:
+                    continue
+                for entry in other.files:
+                    if entry.dest_path:
+                        used_paths.add(str(Path(entry.dest_path)).casefold())
             for item in transfer.files:
                 relative = safe_relative_path(item.relative_path or item.name, item.name)
                 destination = unique_path(base, relative)
-                # unique_path checks the filesystem; also guard against manifest duplicates.
+                # Never overwrite an existing file. Same-transfer/same-batch
+                # duplicates get "name (1).ext" just like existing files.
+                suffix_number = 1
                 while str(destination).casefold() in used_paths:
-                    destination = destination.with_name(
-                        f"{destination.stem} {len(used_paths) + 1}{destination.suffix}"
-                    )
+                    suffixes = "".join(destination.suffixes)
+                    stem = destination.name[: -len(suffixes)] if suffixes else destination.name
+                    destination = destination.with_name(f"{stem} ({suffix_number}){suffixes}")
+                    suffix_number += 1
                 used_paths.add(str(destination).casefold())
                 try:
                     destination.parent.mkdir(parents=True, exist_ok=True)
                 except OSError as exc:
-                    shutil.rmtree(base, ignore_errors=True)
                     raise ServiceError(f"无法创建接收目录：{exc}") from exc
                 item.dest_path = str(destination)
             transfer.save_dir = str(base)
@@ -1046,6 +1064,31 @@ class AirShareCore:
             self._finish_transfer_locked(transfer, "completed", "")
             return {"status": "completed"}
 
+    def _cleanup_incoming_files_locked(self, transfer: Transfer) -> None:
+        """Remove only files reserved by this transfer, never the receive root."""
+        try:
+            base = self.download_dir.resolve()
+        except OSError:
+            return
+        for item in transfer.files:
+            if not item.dest_path:
+                continue
+            destination = Path(item.dest_path)
+            try:
+                resolved = destination.resolve()
+                if resolved != base and base not in resolved.parents:
+                    continue
+            except OSError:
+                continue
+            for candidate in (
+                destination,
+                destination.with_name(f".{destination.name}.airshare-part"),
+            ):
+                try:
+                    candidate.unlink()
+                except OSError:
+                    pass
+
     def cancel_remote_offer(self, transfer_id: str, token: str) -> Dict[str, Any]:
         with self._lock:
             transfer = self._transfers.get(transfer_id)
@@ -1055,8 +1098,7 @@ class AirShareCore:
                 raise AuthError("无权操作这个请求", 403)
             if transfer.status in {"completed", "declined", "canceled", "expired"}:
                 return {"status": transfer.status}
-            if transfer.save_dir:
-                shutil.rmtree(transfer.save_dir, ignore_errors=True)
+            self._cleanup_incoming_files_locked(transfer)
             self._finish_transfer_locked(transfer, "canceled", "发送方取消了传输")
             return {"status": "canceled"}
 

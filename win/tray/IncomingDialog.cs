@@ -180,7 +180,7 @@ namespace AirShareTray
             _busy = true;
             _accept.Enabled = false;
             _decline.Enabled = false;
-            _status.Text = "正在创建接收文件夹…";
+            _status.Text = "正在准备接收…";
             _status.Visible = true;
             var ok = await PostAsync("accept");
             if (!ok)

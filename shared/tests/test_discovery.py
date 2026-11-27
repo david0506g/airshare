@@ -68,6 +68,28 @@ class DiscoveryPacketTests(unittest.TestCase):
         self.assertTrue(peer.is_online())
         self.assertEqual(len(self.registry.snapshot()), 1)
 
+    def test_visibility_controls_announcements(self):
+        visible = {"value": False}
+        discovery = DiscoveryService(
+            device_id="self-device",
+            http_port=47824,
+            info_provider=lambda: {"name": "本机", "platform": "macOS", "version": "0.1.0"},
+            port=47823,
+            registry=PeerRegistry(),
+            visible_provider=lambda: visible["value"],
+        )
+        sent = []
+        goodbye = []
+        discovery._send_announcement = lambda: sent.append(True)
+        discovery._send_goodbye = lambda: goodbye.append(True)
+        discovery.announce_now()
+        self.assertEqual(sent, [])
+        visible["value"] = True
+        discovery.announce_now()
+        self.assertEqual(sent, [True])
+        discovery.go_offline_now()
+        self.assertEqual(goodbye, [True])
+
     def test_duplicate_announcement_updates_single_peer(self):
         self.discovery.handle_packet(packet(), "192.168.1.8")
         self.discovery.handle_packet(packet(name="改名了"), "192.168.1.8")

@@ -1334,3 +1334,13 @@ html.mac-shell .page-foot { display: none; }
 /* Native shells are action surfaces, not history browsers. */
 html.native-shell .history-section,
 html.native-shell .page-foot { display: none; }
+
+.settings-row-stealth { align-items: center; }
+.settings-hint { display: block; margin-top: 3px; color: #8b978f; font-size: 11px; font-weight: 400; line-height: 1.4; }
+.switch { position: relative; display: inline-flex; width: 42px; height: 24px; flex: 0 0 auto; cursor: pointer; }
+.switch input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.switch-track { width: 42px; height: 24px; border-radius: 999px; background: #d7d1c5; transition: background .18s ease; position: relative; }
+.switch-track::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(30, 42, 36, .25); transition: transform .18s ease; }
+.switch input:checked + .switch-track { background: #2f6f54; }
+.switch input:checked + .switch-track::after { transform: translateX(18px); }
+.switch input:focus-visible + .switch-track { outline: 2px solid #2f6f54; outline-offset: 2px; }

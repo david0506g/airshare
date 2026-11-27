@@ -426,6 +426,15 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
                 raise ServiceError("设备名不能为空")
             self._json({"name": self.core.rename(name)})
             return
+        if path == "/api/visibility":
+            self._require_admin()
+            self._require_mutation()
+            payload = self._json_body()
+            hidden = payload.get("hidden")
+            if not isinstance(hidden, bool):
+                raise ServiceError("hidden 必须是布尔值")
+            self._json({"hidden": self.core.set_hidden(hidden)})
+            return
         if path == "/api/open-downloads":
             self._require_admin()
             self._require_local()
