@@ -1326,3 +1326,11 @@ html.mac-shell .dropzone-note { margin-top: 8px; }
 html.mac-shell .send-options { margin-top: 10px; }
 html.mac-shell .message-field { height: 36px; }
 html.mac-shell .activity-section { margin-top: 20px; }
+
+/* The macOS send window is not a history browser. */
+html.mac-shell .history-section { display: none; }
+html.mac-shell .page-foot { display: none; }
+
+/* Native shells are action surfaces, not history browsers. */
+html.native-shell .history-section,
+html.native-shell .page-foot { display: none; }

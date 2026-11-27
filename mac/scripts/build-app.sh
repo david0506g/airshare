@@ -45,6 +45,7 @@ echo "Compiling native menu/window app…"
 swiftc -swift-version 5 -parse-as-library -O -target arm64-apple-macos12.0 \
   -framework AppKit -framework WebKit -framework Foundation \
   "$MAC_ROOT/AirShareApp.swift" \
+  "$MAC_ROOT/IncomingPanel.swift" \
   -o "$APP/Contents/MacOS/AirShare"
 
 cp "$MAC_ROOT/Info.plist" "$APP/Contents/Info.plist"
@@ -83,11 +84,14 @@ if [ -n "$IDENTITY" ]; then
   echo "Signing bundled Python runtime with ${IDENTITY}…"
   while IFS= read -r -d '' executable; do
     if file -b "$executable" | grep -q "Mach-O"; then
-      codesign --force --timestamp --sign "$IDENTITY" "$executable" >/dev/null
+      codesign --force --sign "$IDENTITY" "$executable" >/dev/null
     fi
   done < <(find "$APP/Contents/Resources/backend" -type f -print0)
   echo "Signing app with ${IDENTITY}…"
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+  if ! codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"; then
+    echo "Timestamp signing failed; signing without a timestamp…" >&2
+    codesign --force --options runtime --sign "$IDENTITY" "$APP"
+  fi
 else
   echo "Signing (ad-hoc)…"
   codesign --force --deep --sign - --timestamp=none "$APP" >/dev/null

@@ -2,7 +2,6 @@ import AppKit
 import WebKit
 import Foundation
 import Darwin
-import UserNotifications
 
 // MARK: - Constants
 
@@ -307,7 +306,7 @@ final class ServiceManager {
 
 // MARK: - AppDelegate
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate, WKScriptMessageHandler {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate, NSMenuDelegate, WKScriptMessageHandler {
     private let manager = ServiceManager()
     private var window: NSWindow!
     private var webView: WKWebView!
@@ -321,13 +320,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var incomingPollInFlight = false
     private var alertedIncoming = Set<String>()
     private var onlinePeers: [[String: Any]] = []
+    private var incomingQueue: [[String: Any]] = []
+    private var incomingPanel: IncomingPanelController?
     private var pendingPeerSelection: String?
     private var pendingOpenSettings = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let notificationCenter = UNUserNotificationCenter.current()
-        notificationCenter.delegate = self
-        notificationCenter.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         buildMainMenu()
         buildStatusItem()
         buildWindow()
@@ -354,7 +352,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { showMainWindow(nil) }
+        // Menu-bar first: opening/reopening the accessory app must not create a
+        // main window. Device selection/settings explicitly show it.
         return true
     }
 
@@ -371,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
           function applyNativeShell() {
             try {
               if (document.documentElement) {
-                document.documentElement.classList.add('native-shell', 'mac-shell');
+                document.documentElement.classList.add('native-shell', 'mac-shell', 'native-receive');
               }
             } catch (_) {}
           }
@@ -404,8 +403,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView.autoresizingMask = [.width, .height]
         webView.navigationDelegate = self
         window.contentView = webView
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func showMainWindow(_ sender: Any?) {
@@ -511,47 +508,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 if gotState { self.onlinePeers = peers }
                 guard !fresh.isEmpty else { return }
                 self.alertedIncoming.formUnion(pendingIDs)
-                self.presentIncoming(fresh[0])
+                for item in fresh { self.enqueueIncoming(item) }
             }
         }.resume()
     }
 
-    private func presentIncoming(_ transfer: [String: Any]) {
-        let peer = (transfer["peer_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let peerName = (peer?.isEmpty == false) ? peer! : "附近的设备"
-        let fileCount = transfer["file_count"] as? Int ?? (transfer["files"] as? [[String: Any]])?.count ?? 0
-        let totalSize = transfer["total_size"] as? Int64 ?? Int64(transfer["total_size"] as? Int ?? 0)
-        let message = (transfer["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var body = "\(fileCount) 个文件 · \(formatBytes(totalSize))"
-        if !message.isEmpty {
-            body += " · " + String(message.prefix(60))
-        }
-
-        if !NSApp.isActive || !window.isVisible {
-            showMainWindow(nil)
-            NSApp.requestUserAttention(.criticalRequest)
-        }
-        if let transferId = transfer["id"] as? String {
-            deliverIncomingNotification(id: transferId, peerName: peerName, body: body)
-        }
-        NSSound(named: NSSound.Name("Glass"))?.play()
-        webView.evaluateJavaScript(
-            "window.__airshareRefresh && window.__airshareRefresh();",
-            completionHandler: nil
-        )
+    private func enqueueIncoming(_ transfer: [String: Any]) {
+        incomingQueue.append(transfer)
+        showNextIncomingIfNeeded()
     }
 
-    private func deliverIncomingNotification(id: String, peerName: String, body: String) {
-        let content = UNMutableNotificationContent()
-        content.title = "\(peerName) 想给你发送文件"
-        content.body = body + "。点击打开 AirShare 确认接收。"
-        content.sound = .default
-        let request = UNNotificationRequest(
-            identifier: "incoming-\(id)",
-            content: content,
-            trigger: nil
-        )
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    private func showNextIncomingIfNeeded() {
+        guard incomingPanel == nil, !incomingQueue.isEmpty else { return }
+        let transfer = incomingQueue.removeFirst()
+        let controller = IncomingPanelController(
+            transfer: transfer,
+            baseURL: manager.currentBaseURL()
+        ) { [weak self] in
+            self?.incomingPanel = nil
+            self?.showNextIncomingIfNeeded()
+        }
+        incomingPanel = controller
+        controller.show()
     }
 
     private func formatBytes(_ bytes: Int64) -> String {
@@ -565,25 +543,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         if unit == 0 { return "\(Int(value)) B" }
         return String(format: "%.1f %@", value, units[unit])
-    }
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification,
-        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
-    ) {
-        completionHandler([.banner, .sound])
-    }
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
-        DispatchQueue.main.async { [weak self] in
-            self?.showMainWindow(nil)
-        }
-        completionHandler()
     }
 
     // MARK: Service readiness
@@ -645,7 +604,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     private func applyNativeShell() {
         webView.evaluateJavaScript(
-            "document.documentElement.classList.add('native-shell', 'mac-shell');",
+            "document.documentElement.classList.add('native-shell', 'mac-shell', 'native-receive');",
             completionHandler: nil
         )
     }
@@ -1151,7 +1110,7 @@ struct AirShareMain {
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate
-        application.setActivationPolicy(.regular)
+        application.setActivationPolicy(.accessory)
         application.run()
     }
 }

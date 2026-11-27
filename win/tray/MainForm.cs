@@ -40,6 +40,7 @@ namespace AirShareTray
         private bool _closeHintShown;
         private bool _incomingPollBusy;
         private bool _webViewInitializing;
+        private IncomingDialog? _incomingDialog;
         private string _baseUrl = "http://127.0.0.1:47824/";
         private string _lastNavigatedUrl = "";
 
@@ -258,7 +259,7 @@ namespace AirShareTray
 
         private async Task CheckIncomingAsync()
         {
-            if (!_serviceOnline || _incomingPollBusy || _quitting) return;
+            if (!_serviceOnline || _incomingPollBusy || _quitting || _incomingDialog != null) return;
             _incomingPollBusy = true;
             try
             {
@@ -271,24 +272,27 @@ namespace AirShareTray
                     return;
                 }
 
-                var fresh = new List<JsonElement>();
+                JsonElement? next = null;
+                string? nextId = null;
                 foreach (var item in incoming.EnumerateArray())
                 {
                     if (!item.TryGetProperty("status", out var status) || status.GetString() != "pending") continue;
                     if (!item.TryGetProperty("id", out var idElement)) continue;
                     var id = idElement.GetString();
-                    if (string.IsNullOrWhiteSpace(id)) continue;
-                    if (_alertedIncoming.Add(id)) fresh.Add(item.Clone());
+                    if (string.IsNullOrWhiteSpace(id) || _alertedIncoming.Contains(id)) continue;
+                    next = item.Clone();
+                    nextId = id;
+                    break;
                 }
-                if (fresh.Count > 0 && !IsDisposed && IsHandleCreated)
+                if (nextId is not null && next is not null && !IsDisposed && IsHandleCreated)
                 {
-                    BeginInvoke(new Action(() => AlertIncoming(fresh[0])));
+                    _alertedIncoming.Add(nextId);
+                    BeginInvoke(new Action(() => ShowIncomingDialog(nextId, next.Value)));
                 }
             }
             catch
             {
-                // The health timer owns connection recovery. A failed incoming
-                // poll should not create noisy dialogs or crash the tray.
+                // The health timer owns connection recovery.
             }
             finally
             {
@@ -296,51 +300,39 @@ namespace AirShareTray
             }
         }
 
-        private async void AlertIncoming(JsonElement item)
+        private void ShowIncomingDialog(string transferId, JsonElement item)
         {
+            if (_incomingDialog != null || _quitting) return;
             try
             {
                 var peer = item.TryGetProperty("peer_name", out var peerElement)
                     ? (peerElement.GetString() ?? "附近的设备")
                     : "附近的设备";
-                var count = item.TryGetProperty("file_count", out var countElement) && countElement.TryGetInt32(out var n)
+                var count = item.TryGetProperty("file_count", out var countElement) &&
+                            countElement.TryGetInt32(out var n)
                     ? n
                     : 0;
-                long total = item.TryGetProperty("total_size", out var sizeElement) && sizeElement.TryGetInt64(out var size)
+                var total = item.TryGetProperty("total_size", out var sizeElement) &&
+                            sizeElement.TryGetInt64(out var size)
                     ? size
                     : 0;
                 var message = item.TryGetProperty("message", out var messageElement)
                     ? (messageElement.GetString() ?? "").Trim()
                     : "";
-                var body = count > 0
-                    ? $"{count} 个文件 · {FormatSize(total)}"
-                    : "有一个文件接收请求";
-                if (!string.IsNullOrEmpty(message))
-                {
-                    body += $" · {Truncate(message, 60)}";
-                }
-
-                _notifyIcon.BalloonTipTitle = $"{peer} 想给你发送文件";
-                _notifyIcon.BalloonTipText = $"{body}。点击打开 AirShare 确认接收。";
-                _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
-                _notifyIcon.ShowBalloonTip(12000);
-                SystemSounds.Exclamation.Play();
-
-                if (!Visible || !ContainsFocus)
-                {
-                    ShowAirShare();
-                }
-
-                if (_webViewReady)
-                {
-                    await _webView.CoreWebView2.ExecuteScriptAsync(
-                        "window.__airshareRefresh && window.__airshareRefresh();");
-                }
+                var dialog = new IncomingDialog(
+                    transferId,
+                    _baseUrl,
+                    peer,
+                    count,
+                    total,
+                    message,
+                    () => _incomingDialog = null);
+                _incomingDialog = dialog;
+                dialog.Show();
             }
             catch
             {
-                // A notification failure must never crash the tray or hide the
-                // incoming request in the web UI.
+                _incomingDialog = null;
             }
         }
 

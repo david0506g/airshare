@@ -785,6 +785,7 @@
   // ------------------------------------------------------------------ incoming request modal
   function maybeOpenRequest() {
     if (!S.data || S.sessionPaused || S.modalOpen) return;
+    if (document.documentElement.classList.contains("native-receive")) return;
     const pending = (S.data.incoming || []).filter((item) => item.status === "pending");
     if (!pending.length) return;
     const next = pending.find((item) => !S.dismissedPending.has(item.id));
@@ -1459,8 +1460,20 @@
       dropzone.classList.add("busy");
       try {
         const entries = await entriesFromDrop(event.dataTransfer);
-        if (!entries.length) toast("这里没有可发送的文件", "warn");
-        else addFiles(entries);
+        if (!entries.length) {
+          toast("这里没有可发送的文件", "warn");
+        } else {
+          const before = S.files.length;
+          addFiles(entries);
+          // Dragging onto a selected device is the send action: no second click.
+          if (S.files.length > before && S.selectedPeerId && !S.sending && !hasLiveOutgoing()) {
+            window.setTimeout(() => {
+              if (S.files.length && S.selectedPeerId && !S.sending && !hasLiveOutgoing()) {
+                sendSelected();
+              }
+            }, 120);
+          }
+        }
       } catch (error) {
         toast("读取拖入的文件失败", "error");
       } finally {

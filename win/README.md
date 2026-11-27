@@ -5,7 +5,7 @@
 - 目标系统：Windows 10/11 x64
 - 安装：`AirShare-0.2.0-Windows-Setup.exe`（管理员权限）
 - 服务：SCM 服务 `AirShare`，LocalSystem，开机自启，失败自动恢复
-- 托盘：登录启动，关闭窗口只隐藏，收到请求时响铃/弹提醒并打开确认框
+- 托盘：登录启动；收到请求时右下角弹出原生接收对话框（接收默认选中/拒绝/进度/自动关闭），不打开主窗口
 - 数据：`C:\ProgramData\AirShare\`
 - 接收：`C:\Users\Public\AirShare\`
 - 日志：`C:\ProgramData\AirShare\{airshare,service}.log`
@@ -22,7 +22,7 @@ pythonw.exe -m airshare --service-mode --home ProgramData --downloads Public
 
 - 服务不是计划任务，也不是 Electron；SCM 服务负责在开机后、用户登录前拉起后端。
 - 服务在 Session 0 无法操作用户桌面，所以接收文件放 Public，托盘菜单负责“打开接收文件夹/日志”。
-- 托盘独立轮询 `/api/state`：发现 pending 请求时，弹托盘提醒、播系统提示音、显示窗口并刷新 WebView；即使主窗口没打开也不会漏。
+- 托盘独立轮询 `/api/state`：发现 pending 请求时，在右下角弹出原生小对话框；接收默认选中，可拒绝，接收后显示进度并在完成时自动关闭。主窗口不打开，WebView 中的接收确认弹窗也被抑制。
 - 从托盘菜单“退出托盘”会停止本机提醒（服务仍继续接收）；建议只关闭窗口。
 
 ## 安装器
@@ -57,7 +57,9 @@ DOTNET=/path/to/dotnet ./win/scripts/build-installer.sh
 ```text
 service/AirShareService.c   原生 C Win32 SCM 服务包装器
 service/service.rc          服务版本/icon 资源
-tray/*.cs                   WinForms 托盘、WebView2、接收提醒轮询
+tray/*.cs                   WinForms 托盘、WebView2、接收轮询
+
+tray/IncomingDialog.cs      右下角原生接收对话框（接收/拒绝、进度、自动关闭）
 tray/AirShareTray.csproj    .NET 8 Windows Desktop 项目
 installer/AirShare.nsi      NSIS 安装/卸载脚本
 installer/AirShare.ico
