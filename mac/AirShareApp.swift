@@ -712,13 +712,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         serviceStatusLabel.isEnabled = false
         menu.addItem(serviceStatusLabel)
 
-        let hiddenItem = NSMenuItem(
-            title: deviceHidden ? "隐身中（别人看不到我）" : "隐身（别人看不到我）",
-            action: #selector(toggleHidden(_:)),
-            keyEquivalent: ""
-        )
-        hiddenItem.target = self
-        hiddenItem.state = deviceHidden ? .on : .off
+        let hiddenItem = NSMenuItem(title: "隐身", action: nil, keyEquivalent: "")
+        let hiddenRow = NSView(frame: NSRect(x: 0, y: 0, width: 250, height: 32))
+        let hiddenLabel = NSTextField(labelWithString: "隐身")
+        hiddenLabel.font = .systemFont(ofSize: 13)
+        hiddenLabel.textColor = .labelColor
+        hiddenLabel.frame = NSRect(x: 12, y: 8, width: 150, height: 18)
+        hiddenRow.addSubview(hiddenLabel)
+        let hiddenSwitch = NSSwitch(frame: NSRect(x: 198, y: 5, width: 38, height: 22))
+        hiddenSwitch.state = deviceHidden ? .on : .off
+        hiddenSwitch.target = self
+        hiddenSwitch.action = #selector(toggleHiddenSwitch(_:))
+        hiddenSwitch.setAccessibilityLabel("隐身")
+        hiddenRow.addSubview(hiddenSwitch)
+        hiddenItem.view = hiddenRow
         menu.addItem(hiddenItem)
         menu.addItem(.separator())
 
@@ -782,8 +789,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         statusLabel = serviceStatusLabel
     }
 
-    @objc private func toggleHidden(_ sender: NSMenuItem) {
-        let desired = !deviceHidden
+    @objc private func toggleHiddenSwitch(_ sender: NSSwitch) {
+        setHidden(sender.state == .on, sender: sender)
+    }
+
+    private func setHidden(_ desired: Bool, sender: NSSwitch? = nil) {
         guard let url = URL(string: "api/visibility", relativeTo: manager.currentBaseURL()) else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -802,6 +812,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             }
             DispatchQueue.main.async {
                 guard (200...299).contains(code) else {
+                    sender?.state = self.deviceHidden ? .on : .off
                     self.showAlert(
                         title: "无法切换隐身模式",
                         message: "后台服务暂时没有响应。请稍后重试，或重新启动服务。",
