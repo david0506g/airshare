@@ -19,6 +19,7 @@ final class IncomingPanelController: NSObject {
     private let statusLabel = NSTextField(labelWithString: "")
     private let acceptButton = NSButton()
     private let declineButton = NSButton()
+    private let stopButton = NSButton()
 
     private var pollTimer: Timer?
     private var pollInFlight = false
@@ -133,6 +134,15 @@ final class IncomingPanelController: NSObject {
         acceptButton.frame = NSRect(x: 258, y: 12, width: 84, height: 28)
         acceptButton.autoresizingMask = [.minXMargin, .maxYMargin]
         content.addSubview(acceptButton)
+
+        stopButton.title = "停止"
+        stopButton.bezelStyle = .rounded
+        stopButton.target = self
+        stopButton.action = #selector(stopTapped)
+        stopButton.frame = NSRect(x: 258, y: 12, width: 84, height: 28)
+        stopButton.autoresizingMask = [.minXMargin, .maxYMargin]
+        stopButton.isHidden = true
+        content.addSubview(stopButton)
     }
 
     private func positionPanel() {
@@ -172,11 +182,30 @@ final class IncomingPanelController: NSObject {
                 if ok {
                     self.acceptButton.isHidden = true
                     self.declineButton.isHidden = true
+                    self.stopButton.isHidden = false
+                    self.stopButton.isEnabled = true
                     self.progress.isHidden = false
                     self.statusLabel.stringValue = "正在接收…"
                 } else {
                     self.statusLabel.stringValue = message.isEmpty ? "无法开始接收" : message
                     self.scheduleFailureClose()
+                }
+            }
+        }
+    }
+
+    @objc private func stopTapped() {
+        guard accepted, !finished else { return }
+        stopButton.isEnabled = false
+        statusLabel.stringValue = "正在停止…"
+        post("cancel") { [weak self] ok, message in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if ok {
+                    self.finish()
+                } else {
+                    self.stopButton.isEnabled = true
+                    self.statusLabel.stringValue = message.isEmpty ? "停止失败" : message
                 }
             }
         }
@@ -265,6 +294,7 @@ final class IncomingPanelController: NSObject {
                     self.accepted = true
                     self.acceptButton.isHidden = true
                     self.declineButton.isHidden = true
+                    self.stopButton.isHidden = false
                     self.progress.isHidden = false
                     self.statusLabel.isHidden = false
                     let percent = item["progress"] as? Int ?? 0

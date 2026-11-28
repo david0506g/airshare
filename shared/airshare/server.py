@@ -408,13 +408,15 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
             else:
                 self._json(self.core.outgoing_complete(transfer_id))
             return
-        match = re.fullmatch(r"/api/incoming/([A-Za-z0-9_]+)/(accept|decline)", path)
+        match = re.fullmatch(r"/api/incoming/([A-Za-z0-9_]+)/(accept|decline|cancel)", path)
         if match:
             self._require_admin()
             self._require_mutation()
             transfer_id, action = match.groups()
             if action == "accept":
                 self._json(self.core.accept_incoming(transfer_id))
+            elif action == "cancel":
+                self._json(self.core.cancel_incoming(transfer_id))
             else:
                 self._json(self.core.decline_incoming(transfer_id))
             return

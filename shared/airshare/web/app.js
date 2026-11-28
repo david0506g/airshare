@@ -709,6 +709,8 @@
           <button class="btn btn-primary" type="button" data-action="retry-outgoing" data-id="${esc(item.id)}">重试</button>`;
       } else if (!isIncoming && item.status === "accepted" && !hasLocalFiles) {
         actions = `<button class="btn btn-ghost" type="button" data-action="cancel-outgoing" data-id="${esc(item.id)}">取消</button>`;
+      } else if (isIncoming && (item.status === "accepted" || item.status === "receiving")) {
+        actions = `<button class="btn btn-ghost" type="button" data-action="cancel-incoming" data-id="${esc(item.id)}">停止接收</button>`;
       } else if (!isIncoming) {
         actions = `<span class="queued-label"><span class="spinner"></span>${S.uploading.has(item.id) ? "正在发送" : STATUS_TEXT[item.status] || "处理中"}</span>`;
       }
@@ -1647,6 +1649,13 @@
         await retryOutgoing(id);
       } else if (action === "cancel-outgoing") {
         await cancelOutgoing(id);
+      } else if (action === "cancel-incoming") {
+        try {
+          await api(`/api/incoming/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+          await refreshState();
+        } catch (error) {
+          toast(error.message || "无法停止接收", "error");
+        }
       }
     });
     $("#history-list").addEventListener("click", async (event) => {

@@ -25,6 +25,7 @@ namespace AirShareTray
         private readonly ProgressBar _progress;
         private readonly Button _accept;
         private readonly Button _decline;
+        private readonly Button _stop;
         private readonly System.Windows.Forms.Timer _pollTimer;
         private bool _closed;
         private bool _accepted;
@@ -133,10 +134,25 @@ namespace AirShareTray
             _accept.FlatAppearance.BorderSize = 0;
             _accept.Click += async (_, _) => await AcceptAsync();
 
+            _stop = new Button
+            {
+                Text = "停止",
+                Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(236, 232, 224),
+                ForeColor = Color.FromArgb(21, 42, 36),
+                Size = new Size(88, 28),
+                Location = new Point(276, 112),
+                TabStop = true,
+                Visible = false,
+            };
+            _stop.FlatAppearance.BorderSize = 0;
+            _stop.Click += async (_, _) => await StopAsync();
+
             AcceptButton = _accept;
             CancelButton = _decline;
 
-            Controls.AddRange(new Control[] { _title, _subtitle, _message, _progress, _status, _decline, _accept });
+            Controls.AddRange(new Control[] { _title, _subtitle, _message, _progress, _status, _decline, _accept, _stop });
 
             _pollTimer = new System.Windows.Forms.Timer { Interval = 550 };
             _pollTimer.Tick += async (_, _) => await PollAsync();
@@ -164,7 +180,8 @@ namespace AirShareTray
                 if (e.KeyCode == Keys.Escape)
                 {
                     e.Handled = true;
-                    await DeclineAsync();
+                    if (_accepted) await StopAsync();
+                    else await DeclineAsync();
                 }
             };
             Paint += (_, e) =>
@@ -193,10 +210,31 @@ namespace AirShareTray
             _accepted = true;
             _accept.Visible = false;
             _decline.Visible = false;
+            _stop.Visible = true;
             _progress.Visible = true;
             _status.Text = "正在接收…";
+            _busy = false;
             _pollTimer.Start();
             await PollAsync();
+        }
+
+        private async Task StopAsync()
+        {
+            if (_busy || _closed) return;
+            _busy = true;
+            _stop.Enabled = false;
+            _status.Text = "正在停止…";
+            var ok = await PostAsync("cancel");
+            if (ok)
+            {
+                Finish();
+            }
+            else
+            {
+                _status.Text = "停止失败";
+                _stop.Enabled = true;
+                _busy = false;
+            }
         }
 
         private async Task DeclineAsync()
@@ -274,6 +312,7 @@ namespace AirShareTray
                     _accepted = true;
                     _accept.Visible = false;
                     _decline.Visible = false;
+                    _stop.Visible = true;
                     _progress.Visible = true;
                     _status.Visible = true;
                     var percent = transfer.TryGetProperty("progress", out var progressElement) &&

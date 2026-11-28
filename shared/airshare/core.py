@@ -25,7 +25,9 @@ from .config import (
     MAX_FILES,
     MAX_OFFER_BYTES,
     OFFER_TTL,
+    RECEIVE_START_TIMEOUT,
     RECEIVE_TTL,
+    TRANSFER_IDLE_TIMEOUT,
     VERSION,
     Preferences,
     platform_label,
@@ -990,6 +992,8 @@ class AirShareCore:
             transfer = self._transfers.get(transfer_id)
             if not transfer or index >= len(transfer.files):
                 return
+            if transfer.status not in {"accepted", "receiving"}:
+                return
             item = transfer.files[index]
             item.received = max(0, min(int(received), item.size))
             transfer.updated_at = _now()
@@ -999,6 +1003,12 @@ class AirShareCore:
             transfer = self._transfers.get(transfer_id)
             if not transfer or index >= len(transfer.files):
                 raise ServiceError("接收请求不存在", 404)
+            if transfer.status not in {"accepted", "receiving"}:
+                try:
+                    part_path.unlink()
+                except OSError:
+                    pass
+                raise ServiceError("接收已经停止", 409)
             item = transfer.files[index]
             if not item.dest_path:
                 raise ServiceError("接收路径不存在", 409)
@@ -1038,7 +1048,7 @@ class AirShareCore:
     def fail_incoming_upload(self, transfer_id: str, index: int, message: str) -> None:
         with self._lock:
             transfer = self._transfers.get(transfer_id)
-            if not transfer:
+            if not transfer or transfer.status in {"completed", "canceled", "declined", "expired"}:
                 return
             item = transfer.files[index] if 0 <= index < len(transfer.files) else None
             if item and item.status != "done":
@@ -1072,6 +1082,42 @@ class AirShareCore:
             return
         for item in transfer.files:
             if not item.dest_path:
+                continue
+            destination = Path(item.dest_path)
+            try:
+                resolved = destination.resolve()
+                if resolved != base and base not in resolved.parents:
+                    continue
+            except OSError:
+                continue
+            for candidate in (
+                destination,
+                destination.with_name(f".{destination.name}.airshare-part"),
+            ):
+                try:
+                    candidate.unlink()
+                except OSError:
+                    pass
+
+    def cancel_incoming(self, transfer_id: str) -> Dict[str, Any]:
+        with self._lock:
+            transfer = self._transfers.get(transfer_id)
+            if not transfer or transfer.direction != "in":
+                raise ServiceError("接收请求不存在", 404)
+            if transfer.status in {"completed", "declined", "canceled", "expired", "failed"}:
+                return transfer.public()
+            self._finish_transfer_locked(transfer, "canceled", "已停止接收")
+            self._cleanup_incomplete_incoming_files_locked(transfer)
+            return transfer.public()
+
+    def _cleanup_incomplete_incoming_files_locked(self, transfer: Transfer) -> None:
+        """Drop only unfinished files; already-received files stay on disk."""
+        try:
+            base = self.download_dir.resolve()
+        except OSError:
+            return
+        for item in transfer.files:
+            if item.status == "done" or not item.dest_path:
                 continue
             destination = Path(item.dest_path)
             try:
@@ -1323,6 +1369,51 @@ class AirShareCore:
                     if transfer.status == "pending" and transfer.expires_at and now > transfer.expires_at:
                         transfer.status = "expired"
                         transfer.error = "接收确认已超时"
+                        transfer.updated_at = now
+                        self._archive_locked(transfer)
+                        changed.append(transfer.id)
+                    elif (
+                        transfer.direction == "in"
+                        and transfer.status == "accepted"
+                        and transfer.accepted_at
+                        and now - transfer.accepted_at > RECEIVE_START_TIMEOUT
+                    ):
+                        transfer.status = "failed"
+                        transfer.error = "对方在 1 分钟内没有开始发送，接收已停止"
+                        transfer.uploading_index = None
+                        transfer.updated_at = now
+                        self._archive_locked(transfer)
+                        changed.append(transfer.id)
+                    elif (
+                        transfer.direction == "in"
+                        and transfer.status == "receiving"
+                        and now - transfer.updated_at > TRANSFER_IDLE_TIMEOUT
+                    ):
+                        transfer.status = "failed"
+                        transfer.error = "传输长时间没有进展，已停止"
+                        transfer.uploading_index = None
+                        transfer.updated_at = now
+                        self._archive_locked(transfer)
+                        changed.append(transfer.id)
+                    elif (
+                        transfer.direction == "out"
+                        and transfer.status == "accepted"
+                        and transfer.accepted_at
+                        and now - transfer.accepted_at > RECEIVE_START_TIMEOUT
+                    ):
+                        transfer.status = "failed"
+                        transfer.error = "确认接收后没有开始发送，传输已停止"
+                        transfer.updated_at = now
+                        self._archive_locked(transfer)
+                        changed.append(transfer.id)
+                    elif (
+                        transfer.direction == "out"
+                        and transfer.status == "uploading"
+                        and now - transfer.updated_at > TRANSFER_IDLE_TIMEOUT
+                    ):
+                        transfer.status = "failed"
+                        transfer.error = "传输长时间没有进展，已停止"
+                        transfer.uploading_index = None
                         transfer.updated_at = now
                         self._archive_locked(transfer)
                         changed.append(transfer.id)
