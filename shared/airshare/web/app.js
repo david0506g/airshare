@@ -1180,6 +1180,13 @@
       incoming.push({ file: entry.file, path });
     }
     if (!incoming.length) {
+      // The native send sheet intentionally hides the queue. If the user
+      // picks the same file again before auto-send fires, don't make it look
+      // like the file was rejected: continue with the already queued files.
+      if (isNativeSendShell() && S.files.length && !S.sending && !hasLiveOutgoing()) {
+        maybeAutoSendNative();
+        return;
+      }
       toast("没有新的文件需要添加", "warn");
       return;
     }
