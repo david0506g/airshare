@@ -5,7 +5,7 @@
 - 目标系统：macOS 12+，Apple Silicon（当前构建为 arm64）
 - 发送窗口默认 **640 × 400**（无原生标题栏），只显示“发送文件 给 设备名”、拖拽区和传输进度；菜单栏直接列出附近设备
 - 内置 Python 运行时：目标 Mac 不需要安装 Python
-- 安装：DMG → `/Applications/AirShare.app`
+- 安装：DMG → `/Applications/纸飞机.app`
 - 后台服务：`~/Library/LaunchAgents/com.airshare.backend.plist`
 - 接收目录：默认 `~/Downloads/AirShare/`，可在设置弹窗中更改并持久化
 - 数据：`~/Library/Application Support/AirShare/`
@@ -36,8 +36,8 @@ PYTHON="$PWD/.venv-build/bin/python3" ./mac/scripts/build-app.sh --rebuild-backe
 产物：
 
 ```text
-dist/AirShare.app
-dist/AirShare-0.2.0.dmg
+dist/纸飞机.app
+dist/纸飞机-0.2.0.dmg
 ```
 
 构建机需要 Xcode command line tools。后端用 Python 3.9 + PyInstaller 冻结，以保持 macOS 12 兼容。构建脚本会优先使用 `Developer ID Application` 证书签名；没有证书时退化为 ad-hoc。

@@ -10,14 +10,14 @@ AirShare 现在是“一次安装，后台常驻”的程序。应用本身负�
 
 | 内容 | 路径 |
 | --- | --- |
-| 原生 App（含内置 Python 运行时与后端） | `/Applications/AirShare.app` |
+| 原生 App（含内置 Python 运行时与后端） | `/Applications/纸飞机.app` |
 | 用户级 launchd 服务 | `~/Library/LaunchAgents/com.airshare.backend.plist` |
 | 后台程序副本（从 App 自动同步） | `~/Library/Application Support/AirShare/backend/AirShareBackend` |
 | 配置/历史/设备身份 | `~/Library/Application Support/AirShare/` |
 | 接收的文件 | 默认 `~/Downloads/AirShare/`；可在设置弹窗中更改 |
 | 后台日志 | `~/Library/Logs/AirShare/` |
 
-`AirShare.app` 首次打开时会把自带的后台程序同步到 Application Support，然后注册并启动 `com.airshare.backend`。
+`纸飞机.app` 首次打开时会把自带的后台程序同步到 Application Support，然后注册并启动 `com.airshare.backend`。
 
 - `RunAtLoad = true`：登录后自动启动。
 - `KeepAlive = true`：进程退出或崩溃后由 launchd 自动拉起。

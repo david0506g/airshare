@@ -27,7 +27,7 @@
 
 ### 安装与启动
 
-- 用户把 `AirShare.app` 拖入 `/Applications` 即可；不能要求用户安装 Python、Homebrew 或命令行工具。
+- 用户把 `纸飞机.app` 拖入 `/Applications` 即可；不能要求用户安装 Python、Homebrew 或命令行工具。
 - 首次启动自动准备并加载用户级 launchd 服务，不要求 root，不写入系统级 LaunchDaemon。
 - 再次启动 App 不能产生重复的后台实例或重复端口占用。
 

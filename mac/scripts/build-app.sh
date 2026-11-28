@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build dist/AirShare.app + dist/AirShare-<version>.dmg.
+# Build dist/纸飞机.app + dist/纸飞机-<version>.dmg.
 #
 # Requirements (build machine only):
 #   - macOS 12+ with Xcode command line tools (swiftc, iconutil, hdiutil)
@@ -15,7 +15,7 @@ PYTHON_BIN="${PYTHON:-python3}"
 
 VERSION="$(PYTHONPATH="$SHARED_ROOT" "$PYTHON_BIN" -c 'from airshare import __version__; print(__version__)')"
 BUILD_TOKEN="$(date -u +%Y%m%d%H%M%S)"
-APP_NAME="AirShare"
+APP_NAME="纸飞机"
 APP="$REPO_ROOT/dist/$APP_NAME.app"
 BUILD="$REPO_ROOT/build/macos"
 BACKEND_DIST="$REPO_ROOT/dist/backend/AirShareBackend"
@@ -106,15 +106,15 @@ STAGE="$BUILD/dmg"
 mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-rm -f "$REPO_ROOT/dist/AirShare-$VERSION.dmg"
+rm -f "$REPO_ROOT/dist/纸飞机-$VERSION.dmg"
 hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$STAGE" -ov -format UDZO \
-  "$REPO_ROOT/dist/AirShare-$VERSION.dmg"
+  "$REPO_ROOT/dist/纸飞机-$VERSION.dmg"
 if [ -n "$IDENTITY" ]; then
-  codesign --force --timestamp --sign "$IDENTITY" "$REPO_ROOT/dist/AirShare-$VERSION.dmg"
+  codesign --force --timestamp --sign "$IDENTITY" "$REPO_ROOT/dist/纸飞机-$VERSION.dmg"
 fi
 
 echo
 echo "Built:"
 echo "  $APP"
-echo "  $REPO_ROOT/dist/AirShare-$VERSION.dmg"
-du -sh "$APP" "$REPO_ROOT/dist/AirShare-$VERSION.dmg"
+echo "  $REPO_ROOT/dist/纸飞机-$VERSION.dmg"
+du -sh "$APP" "$REPO_ROOT/dist/纸飞机-$VERSION.dmg"

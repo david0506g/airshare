@@ -1290,7 +1290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         alert.informativeText = """
         后台服务将停止，并从登录启动项中移除。接收到的文件、历史记录和下载文件夹会保留。
 
-        已安装的 AirShare.app 不会自动删除，可以把它移到废纸篓。
+        已安装的 纸飞机.app 不会自动删除，可以把它移到废纸篓。
         """
         alert.alertStyle = .warning
         alert.addButton(withTitle: "卸载后台服务")

@@ -68,7 +68,7 @@ python3 -m unittest discover -s tests -v
 /usr/bin/python3 -m venv .venv-build
 .venv-build/bin/pip install pyinstaller
 PYTHON="$PWD/.venv-build/bin/python3" ./mac/scripts/build-app.sh --rebuild-backend
-# => dist/AirShare.app, dist/AirShare-0.2.0.dmg
+# => dist/纸飞机.app, dist/纸飞机-0.2.0.dmg
 ```
 
 要求 macOS 12+ Apple Silicon、Xcode command line tools。构建脚本检测到 `Developer ID Application` 证书时会签名；当前产物**尚未 notarize**。详见 [`mac/REQUIREMENTS.md`](mac/REQUIREMENTS.md)。
