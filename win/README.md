@@ -21,7 +21,7 @@ pythonw.exe -m airshare --service-mode --home ProgramData --downloads Public
 ```
 
 - 服务不是计划任务，也不是 Electron；SCM 服务负责在开机后、用户登录前拉起后端。
-- 服务在 Session 0 无法操作用户桌面；默认接收目录是所有用户可访问的 Public，设置里可更改。更改会写入 `C:\ProgramData\AirShare\receive-dir.txt`，服务检测到后重启后台进程。
+- 服务在 Session 0 无法操作用户桌面；默认接收目录是所有用户可访问的 Public，设置里可更改。更改会立即通过本机 API 切换当前后台进程的接收目录，并写入 `C:\ProgramData\AirShare\receive-dir.txt` 供服务下次启动使用。
 - 隐身模式：托盘菜单项“隐身”无括号；停止 UDP 广播并发送 bye；仍可主动发送，收到的请求会被拒绝。
 - 发送窗口只保留“发送文件 给 设备名 → 拖拽区 → 传输进度”；没有顶栏、设备列表、留言、发送按钮和最近传输。拖入/选择文件即发送；目标设备离线时窗口自动关闭。
 - 设置弹窗集中管理：设备名、隐身、随系统启动、接收文件夹（含“更改…”）、后台日志、手机加入、赞赏支持。

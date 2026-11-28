@@ -301,6 +301,48 @@ class AirShareCore:
             "port": self.http_port,
         }
 
+    def set_download_dir(self, path: str) -> Dict[str, Any]:
+        """Change the live receive directory without restarting the backend."""
+        if not path or not str(path).strip():
+            raise ServiceError("接收文件夹不能为空", 400)
+        candidate = Path(str(path).strip()).expanduser()
+        if os.name == "nt":
+            resolved = candidate.resolve()
+            folded = str(resolved).casefold()
+            forbidden = [
+                os.environ.get("WINDIR", r"C:\Windows"),
+                os.environ.get("ProgramFiles", r"C:\Program Files"),
+                os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                os.environ.get("ProgramData", r"C:\ProgramData"),
+            ]
+            for root in forbidden:
+                if not root:
+                    continue
+                prefix = str(Path(root).resolve()).casefold().rstrip("\\") + "\\"
+                if folded.startswith(prefix):
+                    raise ServiceError("不能把 SYSTEM 服务的接收目录设到系统目录", 400)
+            if len(resolved.parts) <= 1:
+                raise ServiceError("不能把接收目录设为磁盘根目录", 400)
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ServiceError(f"无法创建接收文件夹：{exc}", 400) from exc
+        candidate = candidate.resolve()
+        if not candidate.is_dir():
+            raise ServiceError("所选路径不是文件夹", 400)
+        probe = candidate / f".airshare-write-{secrets.token_hex(4)}"
+        try:
+            probe.write_bytes(b"")
+            probe.unlink()
+        except OSError as exc:
+            raise ServiceError(f"接收文件夹不可写：{exc}", 400) from exc
+        with self._lock:
+            self.download_dir = candidate
+        return {
+            "download_dir": str(candidate),
+            "download_dir_name": candidate.name,
+        }
+
     def state(self, *, local: bool) -> Dict[str, Any]:
         with self._lock:
             peers = [peer.public() for peer in self.registry.snapshot()]

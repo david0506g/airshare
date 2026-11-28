@@ -428,6 +428,12 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
             self.core.reveal_transfer(match.group(1))
             self._json({"ok": True})
             return
+        if path == "/api/config/downloads":
+            self._require_admin()
+            self._require_mutation()
+            payload = self._json_body()
+            self._json(self.core.set_download_dir(str(payload.get("path", ""))))
+            return
         if path == "/api/rename":
             self._require_admin()
             self._require_mutation()

@@ -39,7 +39,7 @@
 - 服务异常退出时由 SCM recovery 重启：5s/15s/60s。
 - 服务启动/守护 `pythonw.exe -m airshare --no-browser --service-mode --home ... --downloads ... --parent-pid <service pid>`。
 - Python 子进程异常退出后由服务包装器重启，带退避。
-- 服务运行在 Session 0，不得依赖用户桌面；默认接收目录为 Public，设置中可配置；配置写入 ProgramData，服务检测到后重启后台进程。
+- 服务运行在 Session 0，不得依赖用户桌面；默认接收目录为 Public，设置中可配置；配置通过本机 API 立即生效并写入 ProgramData 供下次启动使用。
 - 添加防火墙入站规则，允许 `runtime\pythonw.exe` 的所有协议。
 
 ### 托盘与 UI

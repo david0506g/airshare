@@ -124,7 +124,7 @@ pythonw.exe -m airshare --no-browser --service-mode \
 - SCM 服务本身异常退出时由 Windows 恢复策略重启；
 - 服务开机即启动，不要求用户先登录；
 - 服务运行在 Session 0，因此不能直接操作当前用户的桌面或私人下载目录；
-- 默认接收文件放在所有用户可访问的 `C:\Users\Public\AirShare`。设置里的“接收文件夹 → 更改…”写入 `C:\ProgramData\AirShare\receive-dir.txt`，服务检测到文件变化后重启后台进程；下次服务启动也会读取该文件。
+- 默认接收文件放在所有用户可访问的 `C:\Users\Public\AirShare`。设置里的“接收文件夹 → 更改…”会调用本机 API 立即切换当前后台进程的接收目录，并写入 `C:\ProgramData\AirShare\receive-dir.txt` 供下次服务启动使用；服务仍会监听该文件作为兜底。
 
 ### 托盘界面
 

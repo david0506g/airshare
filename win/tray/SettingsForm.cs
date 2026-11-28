@@ -135,7 +135,7 @@ namespace AirShareTray
                 Size = new Size(78, 28),
                 FlatStyle = FlatStyle.System
             };
-            changeFolder.Click += (_, _) => ChangeDownloadsFolder();
+            changeFolder.Click += async (_, _) => await ChangeDownloadsFolderAsync();
             var openFolder = new Button { Text = "打开", Location = new Point(344, 244), Size = new Size(78, 28), FlatStyle = FlatStyle.System };
             openFolder.Click += (_, _) => OpenPath(_downloads);
             Controls.Add(folderLabel);
@@ -205,7 +205,7 @@ namespace AirShareTray
             };
         }
 
-        private void ChangeDownloadsFolder()
+        private async System.Threading.Tasks.Task ChangeDownloadsFolderAsync()
         {
             using var dialog = new FolderBrowserDialog
             {
@@ -237,9 +237,22 @@ namespace AirShareTray
                 File.WriteAllText(_receiveConfig, target, new UTF8Encoding(false));
                 _downloads = target;
                 _folderPath.Text = target;
+                var liveApplied = false;
+                try
+                {
+                    await _client.PostJsonAsync("api/config/downloads", new { path = target });
+                    liveApplied = true;
+                }
+                catch
+                {
+                    // The service also watches the file, so persistence still
+                    // survives a backend restart.
+                }
                 MessageBox.Show(
                     this,
-                    "接收文件夹已改为：\n" + target + "\n\n后台服务会自动重启并切换到新目录；正在进行的传输会中断。",
+                    liveApplied
+                        ? "接收文件夹已改为：\n" + target + "\n\n新的接收会直接保存到新目录。"
+                        : "接收文件夹已保存：\n" + target + "\n\n后台服务重启后生效。",
                     "纸飞机",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
