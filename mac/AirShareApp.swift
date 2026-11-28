@@ -306,7 +306,7 @@ final class ServiceManager {
 
 // MARK: - AppDelegate
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate, NSMenuDelegate, WKScriptMessageHandler {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, NSMenuDelegate, WKScriptMessageHandler {
     private let manager = ServiceManager()
     private var window: NSWindow!
     private var webView: WKWebView!
@@ -325,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var pendingOpenInvite = false
     private var pendingPrepareSendWindow = false
     private var utilityWindowChrome = false
+    private var donateWindow: NSWindow?
     private var incomingQueue: [[String: Any]] = []
     private var incomingPanel: IncomingPanelController?
     private var pendingPeerSelection: String?
@@ -407,6 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView = WKWebView(frame: window.contentView?.bounds ?? initialFrame, configuration: configuration)
         webView.autoresizingMask = [.width, .height]
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         window.contentView = webView
     }
 
@@ -763,6 +765,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         menu.addItem(.separator())
 
+        let openFolderItem = NSMenuItem(
+            title: "打开接收文件夹",
+            action: #selector(openDownloads(_:)),
+            keyEquivalent: ""
+        )
+        openFolderItem.target = self
+        menu.addItem(openFolderItem)
+
         let inviteItem = NSMenuItem(title: "手机扫码…", action: #selector(openInviteFromMenu(_:)), keyEquivalent: "")
         inviteItem.target = self
         menu.addItem(inviteItem)
@@ -900,6 +910,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
 
 
+    // MARK: WKUIDelegate
+
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = !parameters.allowsDirectories
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canCreateDirectories = false
+        if parameters.allowsDirectories {
+            panel.prompt = "选择文件夹"
+            panel.message = "选择要发送的文件夹"
+        } else {
+            panel.prompt = "选择"
+            panel.message = "选择要发送的文件"
+        }
+        panel.begin { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
     // MARK: Native shell actions
 
     private func enterUtilityWindowChrome(movableByBackground: Bool = true) {
@@ -1025,6 +1060,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             } else {
                 try? ("[\(Date())] " + summary + "\n").write(to: log, atomically: true, encoding: .utf8)
             }
+        case "openDonate":
+            openDonate(nil)
         case "openLogs":
             openLogs(nil)
         case "reinstallService":
@@ -1137,6 +1174,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             // The folder can still be opened if it already exists.
         }
         NSWorkspace.shared.open(manager.downloadsDir)
+    }
+
+    @objc private func openDonate(_ sender: Any?) {
+        if let existing = donateWindow {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let panel = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 590),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "支持纸飞机"
+        panel.isReleasedWhenClosed = false
+        panel.center()
+
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 590))
+        let title = NSTextField(labelWithString: "如果纸飞机帮到了你")
+        title.frame = NSRect(x: 30, y: 548, width: 360, height: 24)
+        title.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        title.alignment = .center
+        title.textColor = NSColor(calibratedRed: 0.08, green: 0.16, blue: 0.14, alpha: 1)
+        content.addSubview(title)
+
+        let subtitle = NSTextField(labelWithString: "可以请作者喝杯咖啡，感谢支持")
+        subtitle.frame = NSRect(x: 30, y: 520, width: 360, height: 20)
+        subtitle.font = NSFont.systemFont(ofSize: 12)
+        subtitle.alignment = .center
+        subtitle.textColor = .secondaryLabelColor
+        content.addSubview(subtitle)
+
+        let imageView = NSImageView(frame: NSRect(x: 40, y: 168, width: 340, height: 340))
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.wantsLayer = true
+        imageView.layer?.cornerRadius = 16
+        imageView.layer?.masksToBounds = true
+        if let resource = Bundle.main.resourceURL?.appendingPathComponent("donate.jpg") {
+            imageView.image = NSImage(contentsOf: resource)
+        }
+        content.addSubview(imageView)
+
+        let note = NSTextField(labelWithString: "赞赏完全自愿，不影响任何功能。")
+        note.frame = NSRect(x: 30, y: 122, width: 360, height: 18)
+        note.font = NSFont.systemFont(ofSize: 11)
+        note.alignment = .center
+        note.textColor = .tertiaryLabelColor
+        content.addSubview(note)
+
+        let close = NSButton(title: "关闭", target: self, action: #selector(closeDonate(_:)))
+        close.frame = NSRect(x: 160, y: 52, width: 100, height: 30)
+        close.bezelStyle = .rounded
+        content.addSubview(close)
+
+        panel.contentView = content
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        donateWindow = panel
+    }
+
+    @objc private func closeDonate(_ sender: Any?) {
+        donateWindow?.close()
+        donateWindow = nil
     }
 
     @objc private func openLogs(_ sender: Any?) {

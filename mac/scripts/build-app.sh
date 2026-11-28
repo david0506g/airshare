@@ -51,6 +51,7 @@ swiftc -swift-version 5 -parse-as-library -O -target arm64-apple-macos12.0 \
   -o "$APP/Contents/MacOS/AirShare"
 
 cp "$MAC_ROOT/Info.plist" "$APP/Contents/Info.plist"
+cp "$SHARED_ROOT/airshare/web/assets/donate.jpg" "$APP/Contents/Resources/donate.jpg"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_TOKEN" "$APP/Contents/Info.plist"
 

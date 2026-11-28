@@ -1036,6 +1036,8 @@
       if (serviceActions) serviceActions.hidden = !hasNativeShellBridge();
       const logsLink = $("#settings-logs");
       if (logsLink) logsLink.hidden = !hasAnyNativeBridge();
+      const donateLink = $("#settings-donate");
+      if (donateLink) donateLink.hidden = !hasNativeShellBridge();
       $("#downloads-name").textContent = device.download_dir_name || "AirShare";
       const urls = device.lan_urls || [];
       $("#settings-address").textContent = urls.length ? urls.map((u) => u.url).join("  ") : "未检测到";
@@ -1467,6 +1469,9 @@
     });
     $("#settings-invite").addEventListener("click", openInvite);
     $("#settings-open-folder").addEventListener("click", openDownloadFolder);
+    $("#settings-donate")?.addEventListener("click", () => {
+      if (!postNative("openDonate")) toast("当前环境无法打开赞赏页面", "warn");
+    });
     $("#settings-logs")?.addEventListener("click", () => {
       if (!postNative("openLogs")) toast("当前环境无法打开后台日志", "warn");
     });

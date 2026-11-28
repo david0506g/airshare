@@ -247,6 +247,8 @@ namespace AirShareTray
             _devicesHeader = new ToolStripMenuItem("附近设备") { Enabled = false };
             _trayMenu.Items.Add(_devicesHeader);
             _trayMenu.Items.Add(new ToolStripSeparator());
+            var openDownloadsItem = new ToolStripMenuItem("打开接收文件夹", null, (_, _) => OpenDownloads());
+            _trayMenu.Items.Add(openDownloadsItem);
             _settingsItem = new ToolStripMenuItem("设置…");
             _settingsItem.Click += (_, _) => OpenSettings();
             _trayMenu.Items.Add(_settingsItem);
@@ -840,6 +842,19 @@ namespace AirShareTray
             catch (Exception error)
             {
                 MessageBox.Show(this, "无法修改随系统启动设置：" + error.Message, DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void OpenDownloads()
+        {
+            try
+            {
+                Directory.CreateDirectory(_downloadsDir);
+                Process.Start(new ProcessStartInfo(_downloadsDir) { UseShellExecute = true });
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(this, "无法打开接收文件夹：" + error.Message, DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

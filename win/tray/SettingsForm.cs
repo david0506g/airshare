@@ -147,6 +147,20 @@ namespace AirShareTray
             qr.Click += (_, _) => _openInvite();
             Controls.Add(qr);
 
+            var donate = new Button
+            {
+                Text = "赞赏支持",
+                Location = new Point(264, 292),
+                Size = new Size(106, 30),
+                FlatStyle = FlatStyle.System
+            };
+            donate.Click += (_, _) =>
+            {
+                using var form = new DonateForm();
+                form.ShowDialog(this);
+            };
+            Controls.Add(donate);
+
             var version = new Label
             {
                 Text = "纸飞机 · AirShare 0.2.0",
