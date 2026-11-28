@@ -10,6 +10,7 @@ final class IncomingPanelController: NSObject {
     private let panel: IncomingPanelWindow
     private let transferID: String
     private let baseURL: URL
+    private let downloadsURL: URL
     private let onFinished: () -> Void
 
     private let titleLabel = NSTextField(labelWithString: "")
@@ -27,9 +28,10 @@ final class IncomingPanelController: NSObject {
     private var accepted = false
     private var closeAfterFailure: DispatchWorkItem?
 
-    init(transfer: [String: Any], baseURL: URL, onFinished: @escaping () -> Void) {
+    init(transfer: [String: Any], baseURL: URL, downloadsURL: URL, onFinished: @escaping () -> Void) {
         self.transferID = (transfer["id"] as? String) ?? ""
         self.baseURL = baseURL
+        self.downloadsURL = downloadsURL
         self.onFinished = onFinished
         self.panel = IncomingPanelWindow(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 150),
@@ -284,6 +286,9 @@ final class IncomingPanelController: NSObject {
                 if status == "completed" {
                     self.progress.doubleValue = 100
                     self.finish()
+                    DispatchQueue.main.async {
+                        NSWorkspace.shared.open(self.downloadsURL)
+                    }
                     return
                 }
                 if ["declined", "expired", "failed", "canceled"].contains(status) {

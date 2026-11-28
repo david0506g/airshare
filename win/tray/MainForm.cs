@@ -674,7 +674,7 @@ namespace AirShareTray
                 var count = item.TryGetProperty("file_count", out var countElement) && countElement.TryGetInt32(out var n) ? n : 0;
                 var total = item.TryGetProperty("total_size", out var sizeElement) && sizeElement.TryGetInt64(out var size) ? size : 0;
                 var message = item.TryGetProperty("message", out var messageElement) ? (messageElement.GetString() ?? "").Trim() : "";
-                _incomingDialog = new IncomingDialog(id, _client.BaseUrl, peer, count, total, message, () => _incomingDialog = null);
+                _incomingDialog = new IncomingDialog(id, _client.BaseUrl, _downloadsDir, peer, count, total, message, () => _incomingDialog = null);
                 _incomingDialog.Show();
             }
             catch

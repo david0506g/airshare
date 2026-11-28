@@ -7,7 +7,7 @@
 - 服务：SCM 服务 `AirShare`，LocalSystem，开机自启，失败自动恢复
 - 托盘：登录启动；右键托盘菜单只有状态、隐身、附近设备、设置、手机扫码、退出。附近设备动态列出并可直接“发送给…”，选中后打开 640×540 发送窗口；收到请求时右下角弹出原生接收对话框，不打开主窗口
 - 数据：`C:\ProgramData\AirShare\`
-- 接收：默认 `C:\Users\Public\AirShare\`，可在设置里更改
+- 接收：默认 `C:\Users\Public\AirShare\`，可在设置里更改；接收完成后自动打开该目录
 - 日志：`C:\ProgramData\AirShare\{airshare,service}.log`
 
 ## 架构

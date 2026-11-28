@@ -549,7 +549,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let transfer = incomingQueue.removeFirst()
         let controller = IncomingPanelController(
             transfer: transfer,
-            baseURL: manager.currentBaseURL()
+            baseURL: manager.currentBaseURL(),
+            downloadsURL: manager.downloadsDir
         ) { [weak self] in
             self?.incomingPanel = nil
             self?.showNextIncomingIfNeeded()

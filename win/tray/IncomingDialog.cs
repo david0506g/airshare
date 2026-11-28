@@ -16,6 +16,7 @@ namespace AirShareTray
     {
         private readonly string _transferId;
         private readonly string _baseUrl;
+        private readonly string _downloadsDir;
         private readonly Action _onClosed;
         private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(2.5) };
         private readonly Label _title;
@@ -36,6 +37,7 @@ namespace AirShareTray
         public IncomingDialog(
             string transferId,
             string baseUrl,
+            string downloadsDir,
             string peerName,
             int fileCount,
             long totalSize,
@@ -44,6 +46,7 @@ namespace AirShareTray
         {
             _transferId = transferId;
             _baseUrl = baseUrl;
+            _downloadsDir = downloadsDir;
             _onClosed = onClosed;
 
             FormBorderStyle = FormBorderStyle.None;
@@ -299,6 +302,16 @@ namespace AirShareTray
                     : "pending";
                 if (status == "completed")
                 {
+                    try
+                    {
+                        Directory.CreateDirectory(_downloadsDir);
+                        System.Diagnostics.Process.Start(
+                            new System.Diagnostics.ProcessStartInfo(_downloadsDir) { UseShellExecute = true });
+                    }
+                    catch
+                    {
+                        // Opening the folder is a convenience; never block completion.
+                    }
                     Finish();
                     return;
                 }
