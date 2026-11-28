@@ -26,7 +26,10 @@ static WCHAR g_runtime_dir[MAX_PATH * 4];
 static WCHAR g_pythonw[MAX_PATH * 4];
 static WCHAR g_data_dir[MAX_PATH * 4];
 static WCHAR g_downloads_dir[MAX_PATH * 4];
+static WCHAR g_default_downloads_dir[MAX_PATH * 4];
+static WCHAR g_receive_config_path[MAX_PATH * 4];
 static WCHAR g_log_path[MAX_PATH * 4];
+static FILETIME g_receive_config_time;
 
 static void log_line(const WCHAR *format, ...) {
     WCHAR message[4096];
@@ -123,8 +126,118 @@ static void resolve_paths(void) {
         wcscpy(public_dir, L"C:\\Users\\Public");
     }
     make_path(g_downloads_dir, MAX_PATH * 4, public_dir, L"AirShare");
+    wcscpy(g_default_downloads_dir, g_downloads_dir);
+    make_path(g_receive_config_path, MAX_PATH * 4, g_data_dir, L"receive-dir.txt");
 
     make_path(g_log_path, MAX_PATH * 4, g_data_dir, L"service.log");
+}
+
+static BOOL receive_config_timestamp(FILETIME *stamp) {
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    if (!GetFileAttributesExW(g_receive_config_path, GetFileExInfoStandard, &data)) return FALSE;
+    *stamp = data.ftLastWriteTime;
+    return TRUE;
+}
+
+static BOOL path_is_under(const WCHAR *path, const WCHAR *root) {
+    size_t length;
+    if (!root || !root[0]) return FALSE;
+    length = wcslen(root);
+    if (_wcsnicmp(path, root, length) != 0) return FALSE;
+    return path[length] == L'\0' || path[length] == L'\\';
+}
+
+static BOOL receive_path_is_forbidden(const WCHAR *path) {
+    WCHAR windows[MAX_PATH * 4];
+    WCHAR program_files[MAX_PATH * 4];
+    WCHAR program_files_x86[MAX_PATH * 4];
+    WCHAR program_data[MAX_PATH * 4];
+
+    if (GetWindowsDirectoryW(windows, MAX_PATH * 4) > 0 && path_is_under(path, windows)) return TRUE;
+    if (GetEnvironmentVariableW(L"ProgramFiles", program_files, MAX_PATH * 4) > 0 &&
+        path_is_under(path, program_files)) return TRUE;
+    if (GetEnvironmentVariableW(L"ProgramFiles(x86)", program_files_x86, MAX_PATH * 4) > 0 &&
+        path_is_under(path, program_files_x86)) return TRUE;
+    if (GetEnvironmentVariableW(L"ProgramData", program_data, MAX_PATH * 4) > 0 &&
+        path_is_under(path, program_data)) return TRUE;
+    // Never let the SYSTEM service use a drive root as the receive directory.
+    if (path[0] && path[1] == L':' && (path[2] == L'\0' || (path[2] == L'\\' && path[3] == L'\0'))) return TRUE;
+    return FALSE;
+}
+
+static BOOL load_receive_config(void) {
+    HANDLE file;
+    char buffer[32768];
+    DWORD read = 0;
+    int offset = 0;
+    int length;
+    WCHAR *text;
+    WCHAR *start;
+    WCHAR *end;
+    WCHAR full[MAX_PATH * 4];
+
+    file = CreateFileW(g_receive_config_path, GENERIC_READ,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        wcscpy(g_downloads_dir, g_default_downloads_dir);
+        return FALSE;
+    }
+    if (!ReadFile(file, buffer, sizeof(buffer) - 1, &read, NULL)) {
+        CloseHandle(file);
+        wcscpy(g_downloads_dir, g_default_downloads_dir);
+        return FALSE;
+    }
+    CloseHandle(file);
+    buffer[read] = '\0';
+    if (read >= 3 && (unsigned char)buffer[0] == 0xEF &&
+        (unsigned char)buffer[1] == 0xBB && (unsigned char)buffer[2] == 0xBF) {
+        offset = 3;
+    }
+    length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                 buffer + offset, (int)(read - (DWORD)offset), NULL, 0);
+    if (length <= 0) {
+        wcscpy(g_downloads_dir, g_default_downloads_dir);
+        return FALSE;
+    }
+    text = (WCHAR *)calloc((size_t)length + 1, sizeof(WCHAR));
+    if (!text) {
+        wcscpy(g_downloads_dir, g_default_downloads_dir);
+        return FALSE;
+    }
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                        buffer + offset, (int)(read - (DWORD)offset), text, length);
+    text[length] = L'\0';
+    start = text;
+    while (*start == L' ' || *start == L'\t' || *start == L'\r' || *start == L'\n') start++;
+    end = start + wcslen(start);
+    while (end > start && (end[-1] == L' ' || end[-1] == L'\t' || end[-1] == L'\r' || end[-1] == L'\n')) end--;
+    *end = L'\0';
+
+    if (*start == L'\0' || start[0] == L'"' ||
+        (start[1] != L':' && start[0] != L'\\')) {
+        free(text);
+        wcscpy(g_downloads_dir, g_default_downloads_dir);
+        return FALSE;
+    }
+    if (!GetFullPathNameW(start, MAX_PATH * 4, full, NULL)) {
+        free(text);
+        wcscpy(g_downloads_dir, g_default_downloads_dir);
+        return FALSE;
+    }
+    free(text);
+
+    if (receive_path_is_forbidden(full)) {
+        wcscpy(g_downloads_dir, g_default_downloads_dir);
+        return FALSE;
+    }
+    if (SHCreateDirectoryExW(NULL, full, NULL) != ERROR_SUCCESS &&
+        GetFileAttributesW(full) == INVALID_FILE_ATTRIBUTES) {
+        wcscpy(g_downloads_dir, g_default_downloads_dir);
+        return FALSE;
+    }
+    wcscpy(g_downloads_dir, full);
+    return TRUE;
 }
 
 static void ensure_directories(void) {
@@ -195,7 +308,9 @@ static VOID WINAPI service_main(DWORD argc, LPWSTR *argv) {
     }
 
     resolve_paths();
+    load_receive_config();
     ensure_directories();
+    receive_config_timestamp(&g_receive_config_time);
     log_line(L"Service starting; runtime=%s data=%s downloads=%s", g_runtime_dir, g_data_dir, g_downloads_dir);
 
     if (GetFileAttributesW(g_pythonw) == INVALID_FILE_ATTRIBUTES) {
@@ -213,14 +328,27 @@ static VOID WINAPI service_main(DWORD argc, LPWSTR *argv) {
         delay_seconds = 2;
 
         HANDLE handles[2] = { g_child, g_stop_event };
-        DWORD wait_result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+        DWORD wait_result = WaitForMultipleObjects(2, handles, FALSE, 2000);
         if (wait_result == WAIT_OBJECT_0) {
             DWORD code = 0;
             GetExitCodeProcess(g_child, &code);
             log_line(L"Backend exited (code %lu); restarting", (unsigned long)code);
             CloseHandle(g_child);
             g_child = NULL;
+            load_receive_config();
+            receive_config_timestamp(&g_receive_config_time);
             if (WaitForSingleObject(g_stop_event, 3000) == WAIT_OBJECT_0) break;
+        } else if (wait_result == WAIT_TIMEOUT) {
+            FILETIME stamp;
+            if (receive_config_timestamp(&stamp) &&
+                CompareFileTime(&stamp, &g_receive_config_time) != 0) {
+                log_line(L"Receive directory changed; restarting backend");
+                close_child();
+                load_receive_config();
+                receive_config_timestamp(&g_receive_config_time);
+                ensure_directories();
+                log_line(L"Receive directory now: %s", g_downloads_dir);
+            }
         } else {
             break;
         }

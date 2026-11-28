@@ -84,7 +84,7 @@ Windows 安装包自带 Python 3.13 嵌入运行时；托盘使用 Windows 10/11
 | 托盘程序/原生 WinForms | `C:\Program Files\AirShare\tray\AirShareTray.exe` |
 | 自带 Python 运行时 | `C:\Program Files\AirShare\runtime\pythonw.exe` |
 | 配置/历史/日志 | `C:\ProgramData\AirShare\` |
-| 接收的文件 | `C:\Users\Public\AirShare\` |
+| 接收的文件 | 默认 `C:\Users\Public\AirShare\`，可在设置中更改 |
 | Windows 服务 | 服务管理器中的 `AirShare` |
 | 托盘启动项 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AirShareTray` |
 | 桌面/开始菜单 | `AirShare`、卸载入口 |
@@ -114,7 +114,7 @@ AirShareService.exe --install
 ```text
 pythonw.exe -m airshare --no-browser --service-mode \
   --home C:\ProgramData\AirShare \
-  --downloads C:\Users\Public\AirShare \
+  --downloads <接收目录> \
   --parent-pid <service pid>
 ```
 
@@ -124,7 +124,7 @@ pythonw.exe -m airshare --no-browser --service-mode \
 - SCM 服务本身异常退出时由 Windows 恢复策略重启；
 - 服务开机即启动，不要求用户先登录；
 - 服务运行在 Session 0，因此不能直接操作当前用户的桌面或私人下载目录；
-- 接收文件因此放在所有用户可访问的 `C:\Users\Public\AirShare`，可从托盘的设置弹窗打开。
+- 默认接收文件放在所有用户可访问的 `C:\Users\Public\AirShare`。设置里的“接收文件夹 → 更改…”写入 `C:\ProgramData\AirShare\receive-dir.txt`，服务检测到文件变化后重启后台进程；下次服务启动也会读取该文件。
 
 ### 托盘界面
 
@@ -163,7 +163,7 @@ Get-Content C:\ProgramData\AirShare\airshare.log -Tail 50
 
 - 重启服务（管理员 PowerShell）：`Restart-Service AirShare`
 - 停止服务：`Stop-Service AirShare`
-- 查看接收目录：设置弹窗“打开接收文件夹”
+- 查看/更改接收目录：设置 → 接收文件夹 → 打开 / 更改…
 
 ### 更新
 

@@ -57,7 +57,7 @@ namespace AirShareTray
         private readonly ProgressBar _progress;
         private readonly Label _hintLabel;
         private readonly string _dataDir;
-        private readonly string _downloadsDir;
+        private string _downloadsDir;
         private readonly string _logPath;
         private readonly string _settingsPath;
 
@@ -85,6 +85,19 @@ namespace AirShareTray
                 "AirShare", "tray-settings.json");
             _logPath = Path.Combine(_dataDir, "airshare.log");
             Directory.CreateDirectory(_dataDir);
+            try
+            {
+                var receiveConfig = Path.Combine(_dataDir, "receive-dir.txt");
+                if (File.Exists(receiveConfig))
+                {
+                    var configured = File.ReadAllText(receiveConfig).Trim();
+                    if (Path.IsPathRooted(configured) && configured.Length > 0)
+                    {
+                        _downloadsDir = configured;
+                    }
+                }
+            }
+            catch { }
 
             Text = DisplayName;
             ClientSize = new Size(640, 400);
@@ -697,6 +710,7 @@ namespace AirShareTray
                 OpenInvite);
             form.ShowDialog();
             _hidden = form.Hidden;
+            _downloadsDir = form.Downloads;
             _hiddenItem.Checked = _hidden;
             _notifyIcon.Text = _hidden ? DisplayName + " · 隐身中" : DisplayName;
         }

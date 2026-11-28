@@ -39,7 +39,7 @@
 - 服务异常退出时由 SCM recovery 重启：5s/15s/60s。
 - 服务启动/守护 `pythonw.exe -m airshare --no-browser --service-mode --home ... --downloads ... --parent-pid <service pid>`。
 - Python 子进程异常退出后由服务包装器重启，带退避。
-- 服务运行在 Session 0，不得依赖用户桌面；接收目录固定 Public。
+- 服务运行在 Session 0，不得依赖用户桌面；默认接收目录为 Public，设置中可配置；配置写入 ProgramData，服务检测到后重启后台进程。
 - 添加防火墙入站规则，允许 `runtime\pythonw.exe` 的所有协议。
 
 ### 托盘与 UI
@@ -50,7 +50,7 @@
 - 安装器不内置 .NET 运行时，而是检查 `Microsoft.WindowsDesktop.App` 10.x，缺失时下载官方 Desktop Runtime 并静默安装。
 - 关闭主窗口只隐藏到托盘；托盘双击/菜单可重新打开。
 - 托盘菜单：状态、隐身、附近设备（动态列出在线设备，点击“发送给…”直接打开窗口并选中）、设置、手机扫码、退出。
-- 设置弹窗：设备名、隐身、随系统启动、接收文件夹、后台日志、手机加入。
+- 设置弹窗：设备名、隐身、随系统启动、接收文件夹（含“更改…”）、后台日志、手机加入、赞赏支持。
 - 菜单保留“打开接收文件夹”和“设置”；不提供“打开主界面”或“重新连接界面”。
 - “退出托盘”停止本机提醒，但不停止服务；文档必须明确。
 
@@ -77,7 +77,7 @@
 | 托盘 | `...\tray\AirShareTray.exe` |
 | Python | `...\runtime\pythonw.exe` |
 | 配置/历史/日志 | `C:\ProgramData\AirShare\` |
-| 接收文件 | `C:\Users\Public\AirShare\` |
+| 接收文件 | 默认 `C:\Users\Public\AirShare\`，可配置 |
 
 - 安装器为 ProgramData/Public 的 `AirShare` 目录授予 Users Modify（icacls SID `S-1-5-32-545`）。
 - 服务以 LocalSystem 写目录；托盘以当前用户读取/打开目录。

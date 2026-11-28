@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -17,12 +18,15 @@ namespace AirShareTray
         private readonly Label _nameStatus;
         private readonly Action<bool> _setAutoStart;
         private readonly Action _openInvite;
-        private readonly string _downloads;
+        private string _downloads;
+        private readonly string _receiveConfig;
         private readonly string _logPath;
+        private Label _folderPath;
         private bool _hidden;
         private bool _busy;
 
         public bool Hidden => _hidden;
+        public string Downloads => _downloads;
 
         public SettingsForm(
             CoreClient client,
@@ -38,6 +42,9 @@ namespace AirShareTray
             _setAutoStart = setAutoStart;
             _openInvite = openInvite;
             _downloads = downloads;
+            _receiveConfig = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "AirShare", "receive-dir.txt");
             _logPath = logPath;
 
             Text = "纸飞机 · 设置";
@@ -112,19 +119,28 @@ namespace AirShareTray
             Controls.Add(_autoStartToggle);
 
             var folderLabel = new Label { Text = "接收文件夹", ForeColor = Color.FromArgb(105, 120, 112), AutoSize = true, Location = new Point(28, 250) };
-            var folderPath = new Label
+            _folderPath = new Label
             {
                 Text = _downloads,
                 ForeColor = Color.FromArgb(21, 42, 36),
                 AutoEllipsis = true,
                 AutoSize = false,
                 Location = new Point(104, 250),
-                Size = new Size(230, 20)
+                Size = new Size(152, 20)
             };
-            var openFolder = new Button { Text = "打开", Location = new Point(344, 244), Size = new Size(72, 28), FlatStyle = FlatStyle.System };
+            var changeFolder = new Button
+            {
+                Text = "更改…",
+                Location = new Point(260, 244),
+                Size = new Size(78, 28),
+                FlatStyle = FlatStyle.System
+            };
+            changeFolder.Click += (_, _) => ChangeDownloadsFolder();
+            var openFolder = new Button { Text = "打开", Location = new Point(344, 244), Size = new Size(78, 28), FlatStyle = FlatStyle.System };
             openFolder.Click += (_, _) => OpenPath(_downloads);
             Controls.Add(folderLabel);
-            Controls.Add(folderPath);
+            Controls.Add(_folderPath);
+            Controls.Add(changeFolder);
             Controls.Add(openFolder);
 
             var logs = new Button
@@ -187,6 +203,76 @@ namespace AirShareTray
                 await RefreshNameAsync();
                 _autoStartToggle.Checked = autoStart;
             };
+        }
+
+        private void ChangeDownloadsFolder()
+        {
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = "选择新的接收文件夹（更改后后台服务会自动重启）",
+                SelectedPath = _downloads,
+                ShowNewFolderButton = true
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                var target = Path.GetFullPath(dialog.SelectedPath);
+                if (target.Length > 3 && target.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+                {
+                    target = target.TrimEnd(Path.DirectorySeparatorChar);
+                }
+                if (ReceivePathIsForbidden(target))
+                {
+                    MessageBox.Show(
+                        this,
+                        "不能把 SYSTEM 服务的接收目录设到 Windows、Program Files、ProgramData 或磁盘根目录。请选择用户目录或其他数据盘目录。",
+                        "纸飞机",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+                Directory.CreateDirectory(target);
+                Directory.CreateDirectory(Path.GetDirectoryName(_receiveConfig));
+                File.WriteAllText(_receiveConfig, target, new UTF8Encoding(false));
+                _downloads = target;
+                _folderPath.Text = target;
+                MessageBox.Show(
+                    this,
+                    "接收文件夹已改为：\n" + target + "\n\n后台服务会自动重启并切换到新目录；正在进行的传输会中断。",
+                    "纸飞机",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(this, "无法修改接收文件夹：" + error.Message, "纸飞机",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private static bool ReceivePathIsForbidden(string path)
+        {
+            var full = Path.GetFullPath(path);
+            var roots = new[]
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
+            };
+            foreach (var root in roots)
+            {
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                var prefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(full.TrimEnd(Path.DirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            var driveRoot = Path.GetPathRoot(full) ?? "";
+            return string.Equals(full.TrimEnd(Path.DirectorySeparatorChar), driveRoot.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
         }
 
         private async Task RefreshNameAsync()
