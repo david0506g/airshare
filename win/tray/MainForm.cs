@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -237,7 +238,9 @@ namespace AirShareTray
             };
             _hintLabel = new Label
             {
-                Text = "选好设备后，拖入文件即自动发送",
+                Text = IsProcessElevated()
+                    ? "当前以管理员运行，Windows 会阻止拖拽；请退出后从开始菜单重新打开"
+                    : "选好设备后，拖入文件即自动发送",
                 Font = new Font("Microsoft YaHei UI", 8.5f),
                 ForeColor = Color.FromArgb(133, 145, 136),
                 AutoSize = false,
@@ -301,6 +304,19 @@ namespace AirShareTray
                 if (WindowState == FormWindowState.Minimized && !_quitting) HideToTray();
             };
             RebuildDeviceMenu();
+        }
+
+        private static bool IsProcessElevated()
+        {
+            try
+            {
+                using var identity = WindowsIdentity.GetCurrent();
+                return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private void AddDropSurface(Control control)

@@ -63,9 +63,10 @@ Function .onInit
 FunctionEnd
 
 Function LaunchTray
-  ; The service is already running. Open the tray UI; if this is elevated,
-  ; the next login still starts a normal, non-elevated tray process.
-  ExecShell "open" "$INSTDIR\tray\AirShareTray.exe"
+  ; Launch through the existing Explorer shell so the tray runs at medium
+  ; integrity. Starting it directly from this elevated installer would trip
+  ; Windows UIPI and silently block drag-and-drop from Explorer.
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\tray\AirShareTray.exe"'
 FunctionEnd
 
 Section "AirShare" SEC_MAIN
