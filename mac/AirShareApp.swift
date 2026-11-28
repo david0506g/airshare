@@ -902,7 +902,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // MARK: Native shell actions
 
-    private func enterUtilityWindowChrome() {
+    private func enterUtilityWindowChrome(movableByBackground: Bool = true) {
         guard let window else { return }
         if utilityWindowChrome { return }
         utilityWindowChrome = true
@@ -912,7 +912,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.standardWindowButton(.closeButton)?.isHidden = true
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
-        window.isMovableByWindowBackground = true
+        // Background window dragging can swallow an external Finder drag
+        // before WKWebView receives usable File objects. The send sheet is
+        // therefore chromeless but not movable by dragging arbitrary content.
+        window.isMovableByWindowBackground = movableByBackground
     }
 
     private func leaveUtilityWindowChrome() {
@@ -974,7 +977,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             )
         }
         if activeSendPeerId != nil {
-            enterUtilityWindowChrome()
+            enterUtilityWindowChrome(movableByBackground: false)
         }
         if let peerId = pendingPeerSelection {
             pendingPeerSelection = nil
@@ -1010,7 +1013,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         case "chooseDownloadsFolder":
             changeDownloadsFolder(nil)
         case "utilityOpened":
-            enterUtilityWindowChrome()
+            enterUtilityWindowChrome(movableByBackground: true)
+        case "dropDebug":
+            let summary = (body["summary"] as? String) ?? ""
+            try? FileManager.default.createDirectory(at: manager.logsDir, withIntermediateDirectories: true)
+            let log = manager.logsDir.appendingPathComponent("drop.log")
+            if let handle = try? FileHandle(forWritingTo: log) {
+                handle.seekToEndOfFile()
+                handle.write(Data(("[\(Date())] " + summary + "\n").utf8))
+                handle.closeFile()
+            } else {
+                try? ("[\(Date())] " + summary + "\n").write(to: log, atomically: true, encoding: .utf8)
+            }
         case "openLogs":
             openLogs(nil)
         case "reinstallService":

@@ -1262,7 +1262,9 @@
     const items = Array.from(dataTransfer.items || []);
     const entryItems = items
       .filter((item) => item.kind === "file" && typeof item.webkitGetAsEntry === "function")
-      .map((item) => item.webkitGetAsEntry())
+      .map((item) => {
+        try { return item.webkitGetAsEntry(); } catch { return null; }
+      })
       .filter(Boolean);
     const limit = Number(S.data && S.data.limits && S.data.limits.max_files) || 500;
     if (entryItems.length) {
@@ -1273,7 +1275,23 @@
       }
       if (output.length) return output;
     }
-    return Array.from(dataTransfer.files || []).map((file) => ({ file, path: file.name }));
+
+    // Firefox/WebKit can expose a dropped file only through dataTransfer.files
+    // or through getAsFile(), even though the item count is non-zero.
+    const direct = Array.from(dataTransfer.files || [])
+      .filter((file) => file && file.name)
+      .map((file) => ({ file, path: file.name }));
+    if (direct.length) return direct;
+
+    const fromItems = [];
+    for (const item of items) {
+      if (item.kind !== "file") continue;
+      let file = null;
+      try { file = item.getAsFile(); } catch { /* not all WebViews expose it */ }
+      if (file) fromItems.push({ file, path: file.name });
+      if (fromItems.length >= limit) break;
+    }
+    return fromItems;
   }
 
   // ------------------------------------------------------------------ sending
@@ -1566,7 +1584,12 @@
       try {
         const entries = await entriesFromDrop(event.dataTransfer);
         if (!entries.length) {
-          toast("这里没有可发送的文件", "warn");
+          const items = Array.from(event.dataTransfer.items || []);
+          const summary = "items=" + items.length +
+            " files=" + (event.dataTransfer.files ? event.dataTransfer.files.length : 0) +
+            " types=" + Array.from(event.dataTransfer.types || []).join(",");
+          postNative("dropDebug", { summary });
+          toast("没有读取到文件，请点击下方“选择文件”或“选择文件夹”", "warn");
         } else {
           const before = S.files.length;
           addFiles(entries);
