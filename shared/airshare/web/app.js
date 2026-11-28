@@ -1219,6 +1219,111 @@
       document.documentElement.classList.contains("win-shell");
   }
 
+  function clipboardName(extension) {
+    const now = new Date();
+    const stamp = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+      "-",
+      String(now.getHours()).padStart(2, "0"),
+      String(now.getMinutes()).padStart(2, "0"),
+      String(now.getSeconds()).padStart(2, "0")
+    ].join("");
+    return `剪贴板-${stamp}.${extension}`;
+  }
+
+  function imageExtension(type) {
+    const map = {
+      "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif",
+      "image/webp": "webp", "image/tiff": "tiff", "image/bmp": "bmp"
+    };
+    return map[String(type || "").toLowerCase()] || "png";
+  }
+
+  async function imageAsPng(file) {
+    try {
+      const url = URL.createObjectURL(file);
+      const image = await new Promise((resolve, reject) => {
+        const element = new Image();
+        element.onload = () => resolve(element);
+        element.onerror = reject;
+        element.src = url;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth || image.width;
+      canvas.height = image.naturalHeight || image.height;
+      canvas.getContext("2d").drawImage(image, 0, 0);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      URL.revokeObjectURL(url);
+      if (!blob) return file;
+      return new File([blob], clipboardName("png"), {
+        type: "image/png",
+        lastModified: Date.now()
+      });
+    } catch {
+      return file;
+    }
+  }
+
+  async function pasteEntriesFromClipboard(data) {
+    const entries = [];
+    const items = Array.from(data.items || []);
+    for (const item of items) {
+      if (item.kind !== "file") continue;
+      let file = null;
+      try { file = item.getAsFile(); } catch { /* WebKit may not expose it */ }
+      if (!file) continue;
+      if (file.type && file.type.startsWith("image/")) {
+        // A file copied from Finder keeps its name and should be sent as-is.
+        // Pure image clipboard data (screenshots) is normalized to PNG.
+        const namedFile = file.name && !/^image\.(png|jpe?g|tiff?|gif|webp|bmp)$/i.test(file.name);
+        // A Finder copy keeps its real filename, so send that file unchanged.
+        // Anonymous clipboard images/screenshots become PNG.
+        const output = namedFile ? file : await imageAsPng(file);
+        entries.push({ file: output, path: output.name || clipboardName("png") });
+      } else {
+        const name = file.name || clipboardName("bin");
+        entries.push({ file, path: name });
+      }
+    }
+    if (entries.length) return entries;
+
+    const files = Array.from(data.files || []);
+    for (const file of files) {
+      entries.push({ file, path: file.name || clipboardName(imageExtension(file.type)) });
+    }
+    if (entries.length) return entries;
+
+    const rtf = data.getData("text/rtf");
+    const html = data.getData("text/html");
+    const text = data.getData("text/plain");
+    if (rtf) {
+      const name = clipboardName("rtf");
+      entries.push({ file: new File([rtf], name, { type: "text/rtf" }), path: name });
+    } else if (html) {
+      const name = clipboardName("html");
+      entries.push({ file: new File([html], name, { type: "text/html" }), path: name });
+    } else if (text) {
+      const name = clipboardName("txt");
+      entries.push({ file: new File([text], name, { type: "text/plain" }), path: name });
+    }
+    return entries;
+  }
+
+  async function handleNativePaste(event) {
+    if (!isNativeSendShell() || !S.selectedPeerId || S.sending || hasLiveOutgoing()) return;
+    if (document.documentElement.classList.contains("utility-mode")) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest("input, textarea, [contenteditable='true']")) return;
+    if (!event.clipboardData) return;
+    const entries = await pasteEntriesFromClipboard(event.clipboardData);
+    if (!entries.length) return;
+    event.preventDefault();
+    addFiles(entries);
+    maybeAutoSendNative();
+  }
+
   function maybeAutoSendNative() {
     if (!isNativeSendShell()) return;
     if (!S.selectedPeerId || !S.files.length || S.sending || hasLiveOutgoing()) return;
@@ -1528,6 +1633,7 @@
       });
     }
 
+    document.addEventListener("paste", handleNativePaste);
     $("#pick-files").addEventListener("click", (event) => {
       event.stopPropagation();
       $("#file-input").click();

@@ -1014,6 +1014,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         if activeSendPeerId != nil {
             enterUtilityWindowChrome(movableByBackground: false)
+            window?.makeFirstResponder(webView)
         }
         if let peerId = pendingPeerSelection {
             pendingPeerSelection = nil

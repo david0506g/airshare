@@ -10,6 +10,10 @@
 - 接收：默认 `C:\Users\Public\AirShare\`，可在设置里更改；接收完成后自动打开该目录
 - 日志：`C:\ProgramData\AirShare\{airshare,service}.log`
 
+## 剪贴板发送
+
+发送窗口内按 `Ctrl+V`：文件按原文件发送；图片保存为 PNG；纯文本为 `.txt`；富文本优先 `.rtf`，否则 `.html`。
+
 ## 架构
 
 ```text

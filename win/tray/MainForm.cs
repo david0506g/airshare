@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Security.Principal;
@@ -107,6 +108,7 @@ namespace AirShareTray
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(244, 240, 230);
             Font = new Font("Microsoft YaHei UI", 9f);
+            KeyPreview = true;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
 
             _titleLabel = new Label
@@ -194,7 +196,7 @@ namespace AirShareTray
 
             var note = new Label
             {
-                Text = "支持多选与整个文件夹 · 单次最多 500 个文件",
+                Text = "支持多选与整个文件夹 · Ctrl+V 粘贴剪贴板 · 单次最多 500 个文件",
                 Font = new Font("Microsoft YaHei UI", 8.5f),
                 ForeColor = Color.FromArgb(133, 145, 136),
                 AutoSize = false,
@@ -240,7 +242,7 @@ namespace AirShareTray
             {
                 Text = IsProcessElevated()
                     ? "当前以管理员运行，Windows 会阻止拖拽；请退出后从开始菜单重新打开"
-                    : "选好设备后，拖入文件即自动发送",
+                    : "选好设备后，拖入文件或按 Ctrl+V 粘贴剪贴板",
                 Font = new Font("Microsoft YaHei UI", 8.5f),
                 ForeColor = Color.FromArgb(133, 145, 136),
                 AutoSize = false,
@@ -317,6 +319,116 @@ namespace AirShareTray
             {
                 return false;
             }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.V) && Visible && !_quitting)
+            {
+                if (PasteClipboard()) return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private bool PasteClipboard()
+        {
+            if (string.IsNullOrEmpty(_activePeerId) || _sending || _uploading)
+            {
+                ShowStatus("暂时不能粘贴", "等当前传输结束后再试。");
+                return true;
+            }
+            IDataObject data;
+            try
+            {
+                data = Clipboard.GetDataObject();
+            }
+            catch (Exception error)
+            {
+                ShowStatus("无法读取剪贴板", error.Message);
+                return true;
+            }
+            if (data == null) return false;
+            try
+            {
+                if (Clipboard.ContainsFileDropList())
+                {
+                    var files = new List<LocalFile>();
+                    foreach (var path in Clipboard.GetFileDropList())
+                    {
+                        if (files.Count >= 500) break;
+                        if (Directory.Exists(path)) AddDirectory(path, Path.GetFileName(path), files);
+                        else if (File.Exists(path)) AddFile(path, Path.GetFileName(path), files);
+                    }
+                    if (files.Count > 0)
+                    {
+                        _ = SendFilesAsync(files);
+                        return true;
+                    }
+                }
+
+                if (Clipboard.ContainsImage())
+                {
+                    using var image = Clipboard.GetImage();
+                    if (image != null)
+                    {
+                        var directory = Path.Combine(Path.GetTempPath(), "AirShare", "clipboard");
+                        Directory.CreateDirectory(directory);
+                        var name = "剪贴板-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png";
+                        var path = Path.Combine(directory, name);
+                        image.Save(path, ImageFormat.Png);
+                        var info = new FileInfo(path);
+                        _ = SendFilesAsync(new List<LocalFile>
+                        {
+                            new LocalFile { Path = path, Name = name, RelativePath = name, Size = info.Length }
+                        });
+                        return true;
+                    }
+                }
+
+                string format = "";
+                var text = "";
+                if (data.GetDataPresent(DataFormats.Rtf))
+                {
+                    format = "rtf";
+                    text = data.GetData(DataFormats.Rtf) as string ?? "";
+                }
+                else if (data.GetDataPresent(DataFormats.Html))
+                {
+                    format = "html";
+                    text = data.GetData(DataFormats.Html) as string ?? "";
+                }
+                else if (data.GetDataPresent(DataFormats.UnicodeText))
+                {
+                    format = "txt";
+                    text = data.GetData(DataFormats.UnicodeText) as string ?? "";
+                }
+                else if (data.GetDataPresent(DataFormats.Text))
+                {
+                    format = "txt";
+                    text = data.GetData(DataFormats.Text) as string ?? "";
+                }
+                if (!string.IsNullOrEmpty(text))
+                {
+                    var directory = Path.Combine(Path.GetTempPath(), "AirShare", "clipboard");
+                    Directory.CreateDirectory(directory);
+                    var name = "剪贴板-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "." + format;
+                    var path = Path.Combine(directory, name);
+                    File.WriteAllText(path, text, new UTF8Encoding(false));
+                    var info = new FileInfo(path);
+                    _ = SendFilesAsync(new List<LocalFile>
+                    {
+                        new LocalFile { Path = path, Name = name, RelativePath = name, Size = info.Length }
+                    });
+                    return true;
+                }
+            }
+            catch (Exception error)
+            {
+                ShowStatus("无法读取剪贴板", error.Message);
+                return true;
+            }
+            ShowStatus("剪贴板里没有可发送的内容", "复制文件、图片、文本或富文本后再按 Ctrl+V。");
+            return true;
         }
 
         private void AddDropSurface(Control control)
