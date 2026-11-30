@@ -87,7 +87,7 @@ if [ -n "$IDENTITY" ]; then
   echo "Signing bundled Python runtime with ${IDENTITY}…"
   while IFS= read -r -d '' executable; do
     if file -b "$executable" | grep -q "Mach-O"; then
-      codesign --force --sign "$IDENTITY" "$executable" >/dev/null
+      codesign --force --options runtime --timestamp --sign "$IDENTITY" "$executable" >/dev/null
     fi
   done < <(find "$APP/Contents/Resources/backend" -type f -print0)
   echo "Signing app with ${IDENTITY}…"
@@ -101,6 +101,17 @@ else
 fi
 codesign --verify --deep --strict "$APP"
 
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+  echo "Notarizing app with profile ${NOTARY_PROFILE}…"
+  NOTARY_ZIP="$BUILD/纸飞机-notarize.zip"
+  rm -f "$NOTARY_ZIP"
+  ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
+  xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$APP"
+  xcrun stapler validate "$APP"
+  spctl -a -vvv -t exec "$APP"
+fi
+
 echo "Building DMG…"
 STAGE="$BUILD/dmg"
 mkdir -p "$STAGE"
@@ -111,6 +122,14 @@ hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$STAGE" -ov -format UDZO 
   "$REPO_ROOT/dist/纸飞机-$VERSION.dmg"
 if [ -n "$IDENTITY" ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$REPO_ROOT/dist/纸飞机-$VERSION.dmg"
+fi
+
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+  echo "Notarizing DMG with profile ${NOTARY_PROFILE}…"
+  xcrun notarytool submit "$REPO_ROOT/dist/纸飞机-$VERSION.dmg" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$REPO_ROOT/dist/纸飞机-$VERSION.dmg"
+  xcrun stapler validate "$REPO_ROOT/dist/纸飞机-$VERSION.dmg"
+  spctl -a -vvv -t open --context context:primary-signature "$REPO_ROOT/dist/纸飞机-$VERSION.dmg"
 fi
 
 echo

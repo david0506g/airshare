@@ -25,7 +25,15 @@
 7. 设置里的“接收文件夹 → 更改…”不会移动已有文件；后台 plist 与运行中的服务会更新到新路径。
 10. 新接收请求不使用菜单确认，也不打开主窗口；由右下角原生面板完成接收/拒绝、进度和自动关闭。
 
-## 构建
+## 构建与公证
+
+正式公开发布使用：
+
+```bash
+NOTARY_PROFILE=streammaster-notary PYTHON=... ./mac/scripts/build-app.sh --rebuild-backend
+```
+
+这会签名 App、公证并 staple App，然后生成 DMG，再对 DMG 做第二次公证和 staple。
 
 ```bash
 /usr/bin/python3 -m venv .venv-build
