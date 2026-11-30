@@ -60,6 +60,17 @@ python3 -m airshare --no-browser    # 仅服务
 python3 -m unittest discover -s tests -v
 ```
 
+## 下载
+
+安装包统一发布在公开下载仓库：[AirShare-Download](https://gitee.com/david0506/AirShare-Download)。
+
+| 平台 | 版本 | 安装包 |
+|---|---|---|
+| **Windows** | 0.2.0 | [纸飞机 Windows 安装版](https://gitee.com/david0506/AirShare-Download/releases/tag/windows-v0.2.0) |
+| **macOS** | 0.2.0 | [纸飞机 DMG](https://gitee.com/david0506/AirShare-Download/releases/tag/macos-v0.2.0) |
+
+源码仓库保持私有；安装包不进入源码 git 历史。
+
 ## 构建
 
 ### macOS
