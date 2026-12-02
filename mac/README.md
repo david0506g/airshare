@@ -50,7 +50,7 @@ dist/纸飞机-0.2.0.dmg
 
 构建机需要 Xcode command line tools。后端用 Python 3.9 + PyInstaller 冻结，以保持 macOS 12 兼容。构建脚本会优先使用 `Developer ID Application` 证书签名；没有证书时退化为 ad-hoc。
 
-> 当前构建**没有 notarize**。从网络下载到其他 Mac 后，可能需要在 Finder 中右键“打开”，或在“系统设置 → 隐私与安全性”中允许。
+> 当前发布包已完成 Developer ID 签名、Apple 公证并 staple，Gatekeeper 验证通过。
 
 ## 源码
 

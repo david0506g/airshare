@@ -62,7 +62,7 @@ python3 -m unittest discover -s tests -v
 
 ## 下载
 
-安装包统一发布在公开下载仓库：[AirShare-Download](https://gitee.com/david0506/airshare-Releases)。
+安装包统一发布在公开下载仓库：[airshare-Releases](https://gitee.com/david0506/airshare-Releases)。
 
 | 平台 | 版本 | 安装包 |
 |---|---|---|
@@ -82,7 +82,7 @@ PYTHON="$PWD/.venv-build/bin/python3" ./mac/scripts/build-app.sh --rebuild-backe
 # => dist/纸飞机.app, dist/纸飞机-0.2.0.dmg
 ```
 
-要求 macOS 12+ Apple Silicon、Xcode command line tools。构建脚本检测到 `Developer ID Application` 证书时会签名；当前产物**尚未 notarize**。详见 [`mac/REQUIREMENTS.md`](mac/REQUIREMENTS.md)。
+要求 macOS 12+ Apple Silicon、Xcode command line tools。构建脚本检测到 `Developer ID Application` 证书时会签名；当前产物已完成 Developer ID 签名、Apple 公证并 staple。详见 [`mac/REQUIREMENTS.md`](mac/REQUIREMENTS.md)。
 
 ### Windows
 
@@ -113,7 +113,7 @@ AirShare 面向**可信局域网**：无云盘中转、无账号、无遥测；�
 - 当前没有断点续传；单次最多 500 个文件；仅 IPv4。
 - 手机浏览器是运行中桌面服务的客户端；手机到手机直连需要等 Android/iOS 原生客户端。
 - Windows 包是在 macOS 上交叉构建的，尚未在真实 Windows 上做完整验收；首次部署请先测试服务、防火墙、原生托盘和接收对话框。
-- macOS 已用 Developer ID 签名，但未 notarize；Windows 没有商业代码签名证书，SmartScreen 可能提示“未知发布者”。
+- macOS 已用 Developer ID 签名、公证并 staple；Windows 没有商业代码签名证书，SmartScreen 可能提示“未知发布者”。
 
 ## 许可
 

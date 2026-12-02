@@ -21,7 +21,7 @@
 | 构建工具 | Xcode command line tools：`swiftc`、`iconutil`、`hdiutil`、`codesign` |
 | 后端构建 | Python 3.9+ + PyInstaller |
 | 签名 | 有 Developer ID 时自动签名；无证书时可 ad-hoc，但无法消除 Gatekeeper 公证提示 |
-| 公证 | 尚未完成；需要 Apple notarytool 凭据 |
+| 公证 | 已完成；构建脚本支持 notarytool 公证和 staple |
 
 ## 3. 功能需求
 
@@ -123,11 +123,11 @@
 - [ ] 断开网络后服务不崩溃；恢复网络后重新发现。
 - [ ] 更新 App 后 build token 同步、服务重启成功、历史保留。
 - [ ] 卸载服务后 plist/后台副本移除，接收文件保留。
-- [ ] `codesign --verify --deep --strict` 通过；如对外分发，notarize 后 `spctl` 通过。
+- [x] `codesign --verify --deep --strict` 通过；已 notarize，`spctl` 通过。
 
 ## 7. 已知限制 / 后续
 
 - 当前仅 arm64；Intel 构建需要在 x86_64 环境重新跑 PyInstaller 与签名。
-- 未 notarize，Gatekeeper 可能拦截。
+- 已公证并 staple，Gatekeeper 验证通过。
 - 接收提醒依赖 App 位于 Applications 且包标识仍为 `com.airshare.app`。
 - 传输层加密、长期设备身份、断点续传不在本阶段。

@@ -69,7 +69,7 @@ rm -rf "$HOME/Library/Application Support/AirShare/backend"
 
 ### 签名说明
 
-当前构建使用 Developer ID Application 证书签名，主程序和内部 Python 运行时都带同一签名；但还没有 notarize。当前 Mac 上从本机构建/复制不会有 Gatekeeper 隔离属性；如果通过互联网发给其他 Mac，可能需要在 Finder 中右键 → 打开，或在“系统设置 → 隐私与安全性”中允许。消除这一步需要 Apple 公证凭据（notarytool 的 Apple ID / App Store Connect API key）。
+当前发布包使用 Developer ID Application 证书签名，主程序和内部 Python 运行时都带同一签名，并已完成 Apple 公证和 staple；Gatekeeper 验证通过。后续正式构建需要 notarytool 的 Apple ID 或 App Store Connect API key。
 
 ## Windows
 
