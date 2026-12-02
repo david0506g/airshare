@@ -15,7 +15,7 @@
 set -euo pipefail
 
 OWNER="${GITEE_OWNER:-david0506}"
-REPO="${GITEE_REPO:-airshare-Releases}"
+REPO="${GITEE_REPO:-airshare}"
 API="https://gitee.com/api/v5/repos/${OWNER}/${REPO}"
 
 if [[ -z "${GITEE_TOKEN:-}" ]]; then
