@@ -1938,7 +1938,14 @@
     });
 
     $("#invite-btn").addEventListener("click", openInvite);
-    $("#phone-pick")?.addEventListener("click", () => $("#phone-file-input")?.click());
+    $("#phone-pick")?.addEventListener("click", (event) => {
+      // The button sits inside the drop zone. Without stopping propagation the
+      // zone handler immediately opens the picker a second time and WebKit
+      // cancels the first dialog, making the button look unresponsive.
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.currentTarget.disabled) $("#phone-file-input")?.click();
+    });
     $("#phone-file-input")?.addEventListener("change", (event) => {
       const files = Array.from(event.target.files || []);
       event.target.value = "";
