@@ -34,6 +34,12 @@
     requestTransferId: null,
     requestBusy: false,
     inviteIndex: 0,
+    invitePhoneId: "",
+    guestToken: "",
+    guestRegistering: false,
+    phoneSharesBusy: false,
+    phoneShares: [],
+    phoneHubBusy: false,
     loading: false,
   };
 
@@ -453,6 +459,10 @@
     }
 
     renderAll();
+    if (!data.local) {
+      ensureGuestToken().then(refreshPhoneShares).catch(() => {});
+    }
+    if (S.modalOpen === "invite") renderPhoneHub();
     maybeAutoUpload();
     if (!S.initialized) {
       S.initialized = true;
@@ -950,6 +960,7 @@
 
   function renderInvite() {
     if (!S.data) return;
+    renderPhoneHub();
     const device = S.data.device || {};
     const urls = device.lan_urls || [];
     $("#invite-code").textContent = device.access_code || "------";
@@ -1452,6 +1463,192 @@
     };
   }
 
+  async function ensureGuestToken() {
+    if (S.guestToken) return S.guestToken;
+    const stored = localStorage.getItem("airshare_guest_token");
+    if (stored) {
+      S.guestToken = stored;
+      return stored;
+    }
+    if (S.guestRegistering) return "";
+    S.guestRegistering = true;
+    try {
+      const identity = guestIdentity();
+      const result = await api("/api/guest/register", {
+        method: "POST",
+        json: { name: identity.name, platform: identity.platform }
+      });
+      if (!result || !result.token) throw new Error("电脑没有返回手机会话");
+      S.guestToken = result.token;
+      localStorage.setItem("airshare_guest_token", result.token);
+      return result.token;
+    } finally {
+      S.guestRegistering = false;
+    }
+  }
+
+  async function refreshPhoneShares() {
+    if (!S.data || S.data.local || S.phoneSharesBusy) return;
+    if (!S.guestToken) return;
+    S.phoneSharesBusy = true;
+    try {
+      const response = await fetch("/api/guest/shares", {
+        headers: { "Authorization": `Bearer ${S.guestToken}` },
+        credentials: "same-origin",
+        cache: "no-store"
+      });
+      if (response.status === 401) {
+        S.guestToken = "";
+        localStorage.removeItem("airshare_guest_token");
+        return;
+      }
+      if (!response.ok) return;
+      const data = await response.json();
+      S.phoneShares = Array.isArray(data) ? data : [];
+      renderPhoneShares();
+    } catch {
+      // Poll again on the next state refresh.
+    } finally {
+      S.phoneSharesBusy = false;
+    }
+  }
+
+  function renderPhoneShares() {
+    const panel = $("#phone-shares-panel");
+    const list = $("#phone-shares-list");
+    if (!panel || !list || !S.data || S.data.local) return;
+    const completed = S.phoneShares.filter((s) => s.status === "completed" && (s.files || []).some((f) => f.status === "done"));
+    panel.hidden = completed.length === 0;
+    if (!completed.length) return;
+    list.innerHTML = completed.map((share) => `
+      <div class="phone-share-card">
+        <div class="phone-share-main">
+          <strong>${esc(share.guest_name || "电脑")} 发来的文件</strong>
+          <span>${share.file_count} 个文件 · 点击下载</span>
+          <div class="phone-share-files">
+            ${(share.files || []).filter((f) => f.status === "done").map((file) => `
+              <div class="phone-share-file">
+                <span>${esc(file.name)}</span>
+                <button class="text-link" type="button" data-phone-download="${esc(share.id)}" data-phone-index="${file.index}">下载</button>
+              </div>`).join("")}
+          </div>
+        </div>
+      </div>`).join("");
+  }
+
+  async function downloadPhoneShare(shareId, index) {
+    try {
+      const response = await fetch(`/api/guest/shares/${encodeURIComponent(shareId)}/files/${Number(index)}`, {
+        headers: { "Authorization": `Bearer ${S.guestToken}` },
+        credentials: "same-origin"
+      });
+      if (!response.ok) throw new Error("下载失败");
+      const blob = await response.blob();
+      const share = S.phoneShares.find((item) => item.id === shareId);
+      const file = share && (share.files || []).find((item) => Number(item.index) === Number(index));
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = (file && file.name) || "airshare-" + shareId + "-" + index;
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+    } catch (error) {
+      toast(error.message || "无法下载电脑文件", "error");
+    }
+  }
+
+  function renderPhoneHub() {
+    if (!S.data || !S.data.local) return;
+    const phones = (S.data.phones || []).filter((phone) => phone.online);
+    const list = $("#phone-list");
+    const status = $("#phone-hub-status");
+    if (!list || !status) return;
+    if (!phones.length) {
+      S.invitePhoneId = "";
+      list.innerHTML = "";
+      status.textContent = "手机扫码后会出现在这里";
+      setPhoneHubEnabled(false);
+      return;
+    }
+    if (!phones.some((phone) => phone.id === S.invitePhoneId)) {
+      S.invitePhoneId = phones[0].id;
+    }
+    list.innerHTML = phones.map((phone) => `
+      <button class="phone-chip ${phone.id === S.invitePhoneId ? "selected" : ""}" type="button" data-phone-id="${esc(phone.id)}">
+        ${esc(phone.name)} <span>· ${esc(phone.platform)}</span>
+      </button>`).join("");
+    status.textContent = `${phones.length} 台手机已连接`;
+    setPhoneHubEnabled(true);
+    $$("#phone-list [data-phone-id]").forEach((button) => {
+      button.addEventListener("click", () => {
+        S.invitePhoneId = button.dataset.phoneId || "";
+        renderPhoneHub();
+      });
+    });
+  }
+
+  function setPhoneHubEnabled(enabled) {
+    const drop = $("#phone-drop");
+    const pick = $("#phone-pick");
+    if (drop) drop.classList.toggle("disabled", !enabled);
+    if (pick) pick.disabled = !enabled;
+  }
+
+  function setPhoneHubProgress(text, percent) {
+    const box = $("#phone-progress");
+    const label = $("#phone-progress-text");
+    const bar = $("#phone-progress-bar");
+    if (!box || !label || !bar) return;
+    box.hidden = false;
+    label.textContent = text || "";
+    bar.style.width = Math.max(0, Math.min(100, percent || 0)) + "%";
+  }
+
+  async function sendFilesToPhone(files) {
+    if (!S.invitePhoneId || !files.length || S.phoneHubBusy) return;
+    S.phoneHubBusy = true;
+    setPhoneHubProgress("正在创建发送任务…", 1);
+    try {
+      const result = await api("/api/guest/shares", {
+        method: "POST",
+        json: {
+          guest_id: S.invitePhoneId,
+          files: files.map((file) => ({ name: file.name, relative_path: file.name, size: file.size }))
+        }
+      });
+      for (let index = 0; index < files.length; index++) {
+        setPhoneHubProgress(`正在发送 ${index + 1}/${files.length}…`, Math.round(index * 100 / files.length));
+        await uploadPhoneShare(result.id, index, files[index]);
+      }
+      setPhoneHubProgress("已发送到手机", 100);
+      toast("文件已发送到手机");
+    } catch (error) {
+      setPhoneHubProgress(error.message || "发送失败", 0);
+      toast(error.message || "发送到手机失败", "error");
+    } finally {
+      S.phoneHubBusy = false;
+    }
+  }
+
+  function uploadPhoneShare(shareId, index, file) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", `/api/guest/shares/${encodeURIComponent(shareId)}/files/${Number(index)}`);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.setRequestHeader("X-AirShare-Request", "1");
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else {
+          let message = `电脑返回 HTTP ${xhr.status}`;
+          try { const data = JSON.parse(xhr.responseText || "{}"); if (data.error) message = data.error; } catch {}
+          reject(new Error(message));
+        }
+      };
+      xhr.onerror = () => reject(new Error("上传到手机失败"));
+      xhr.send(file);
+    });
+  }
+
   function maybeAutoSendNative() {
     if (!isNativeSendShell()) return;
     if (!S.selectedPeerId || !S.files.length || S.sending || hasLiveOutgoing()) return;
@@ -1701,6 +1898,29 @@
     });
 
     $("#invite-btn").addEventListener("click", openInvite);
+    $("#phone-pick")?.addEventListener("click", () => $("#phone-file-input")?.click());
+    $("#phone-file-input")?.addEventListener("change", (event) => {
+      const files = Array.from(event.target.files || []);
+      event.target.value = "";
+      if (files.length) sendFilesToPhone(files);
+    });
+    $("#phone-drop")?.addEventListener("click", () => $("#phone-file-input")?.click());
+    ["dragenter", "dragover"].forEach((type) => $("#phone-drop")?.addEventListener(type, (event) => {
+      event.preventDefault();
+      $("#phone-drop").classList.add("dragging");
+    }));
+    $("#phone-drop")?.addEventListener("dragleave", () => $("#phone-drop").classList.remove("dragging"));
+    $("#phone-drop")?.addEventListener("drop", (event) => {
+      event.preventDefault();
+      $("#phone-drop").classList.remove("dragging");
+      const files = Array.from(event.dataTransfer?.files || []);
+      if (files.length) sendFilesToPhone(files);
+    });
+    document.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-phone-download]");
+      if (!button) return;
+      downloadPhoneShare(button.dataset.phoneDownload, Number(button.dataset.phoneIndex || 0));
+    });
     $("#disconnect-top")?.addEventListener("click", logoutRemote);
     $("#settings-btn").addEventListener("click", openSettings);
     $("#window-close")?.addEventListener("click", () => {

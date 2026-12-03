@@ -270,7 +270,7 @@ namespace AirShareTray
             _settingsItem = new ToolStripMenuItem("设置…");
             _settingsItem.Click += (_, _) => OpenSettings();
             _trayMenu.Items.Add(_settingsItem);
-            _inviteItem = new ToolStripMenuItem("手机扫码…");
+            _inviteItem = new ToolStripMenuItem("手机互传…");
             _inviteItem.Click += (_, _) => OpenInvite();
             _trayMenu.Items.Add(_inviteItem);
             _trayMenu.Items.Add(new ToolStripSeparator());

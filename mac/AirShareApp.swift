@@ -774,7 +774,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         openFolderItem.target = self
         menu.addItem(openFolderItem)
 
-        let inviteItem = NSMenuItem(title: "手机扫码…", action: #selector(openInviteFromMenu(_:)), keyEquivalent: "")
+        let inviteItem = NSMenuItem(title: "手机互传…", action: #selector(openInviteFromMenu(_:)), keyEquivalent: "")
         inviteItem.target = self
         menu.addItem(inviteItem)
 
@@ -998,7 +998,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     @objc private func openInviteFromMenu(_ sender: Any?) {
-        showUtilityWindow(title: "手机扫码", size: NSSize(width: 760, height: 720))
+        showUtilityWindow(title: "手机互传", size: NSSize(width: 760, height: 720))
         pendingOpenInvite = true
         applyPendingUIRequests()
     }

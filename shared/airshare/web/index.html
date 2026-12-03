@@ -232,6 +232,16 @@
         </section>
       </div>
 
+      <section class="panel phone-shares-panel" id="phone-shares-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <p class="panel-kicker">FROM COMPUTER</p>
+            <h2>电脑发来的文件</h2>
+          </div>
+        </div>
+        <div id="phone-shares-list"></div>
+      </section>
+
       <section class="activity-section" id="activity-section">
         <div class="section-head">
           <div>
@@ -291,6 +301,22 @@
             <button class="btn btn-primary btn-sm" id="copy-join" type="button"><svg class="icon"><use href="#i-link"></use></svg>复制链接</button>
           </div>
           <p class="mini-note">访问码只在本次运行期间有效。传输前仍会要求接收方确认。</p>
+        </div>
+      </div>
+      <div class="phone-hub">
+        <div class="phone-hub-head">
+          <strong>已连接手机</strong>
+          <span id="phone-hub-status">手机扫码后会出现在这里</span>
+        </div>
+        <div class="phone-list" id="phone-list"></div>
+        <div class="phone-drop" id="phone-drop" tabindex="0">
+          <div class="phone-drop-title">把文件拖到这里，直接发给手机</div>
+          <button class="btn btn-primary btn-sm" id="phone-pick" type="button">选择文件</button>
+          <input id="phone-file-input" type="file" multiple hidden>
+        </div>
+        <div class="phone-progress" id="phone-progress" hidden>
+          <span id="phone-progress-text"></span>
+          <div class="bar"><span id="phone-progress-bar"></span></div>
         </div>
       </div>
       <div class="modal-tip">

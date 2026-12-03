@@ -196,6 +196,13 @@ class AirShareCore:
         self._stop = threading.Event()
         self._transfers: Dict[str, Transfer] = {}
         self._history: List[Dict[str, Any]] = []
+        self._guests: Dict[str, Dict[str, Any]] = {}
+        self._guest_shares: Dict[str, Dict[str, Any]] = {}
+        self.guest_share_dir = self.prefs.home / "phone-shares"
+        try:
+            self.guest_share_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
         self._offer_times: Dict[str, Deque[float]] = defaultdict(deque)
         self._server = None
         self._server_thread: Optional[threading.Thread] = None
@@ -344,6 +351,172 @@ class AirShareCore:
             "download_dir_name": candidate.name,
         }
 
+    # ------------------------------------------------------------------ phone guests
+    def register_guest(self, name: str, platform: str, address: str) -> Dict[str, Any]:
+        now = _now()
+        guest_id = "guest_" + secrets.token_hex(6)
+        token = secrets.token_urlsafe(24)
+        with self._lock:
+            self._guests[guest_id] = {
+                "id": guest_id,
+                "name": clean_device_name(name, "手机"),
+                "platform": clamp_text(platform, 40) or "手机",
+                "address": address,
+                "token": token,
+                "last_seen": now,
+            }
+            # Keep the in-memory guest registry bounded.
+            stale = [
+                gid for gid, guest in self._guests.items()
+                if now - float(guest.get("last_seen", 0)) > 3600
+            ]
+            for gid in stale:
+                self._guests.pop(gid, None)
+        return {"guest_id": guest_id, "token": token}
+
+    def _guest_by_token_locked(self, token: str) -> Optional[Dict[str, Any]]:
+        if not token:
+            return None
+        for guest in self._guests.values():
+            if secrets.compare_digest(str(guest.get("token", "")), token):
+                guest["last_seen"] = _now()
+                return guest
+        return None
+
+    def _guest_public(self, guest: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "id": guest["id"],
+            "name": guest["name"],
+            "platform": guest["platform"],
+            "online": _now() - float(guest.get("last_seen", 0)) < 180,
+        }
+
+    def phone_guests(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return [
+                self._guest_public(guest)
+                for guest in self._guests.values()
+                if _now() - float(guest.get("last_seen", 0)) < 180
+            ]
+
+    def create_guest_share(self, guest_id: str, files_payload: Any) -> Dict[str, Any]:
+        files = self._validate_file_payload(files_payload)
+        with self._lock:
+            guest = self._guests.get(guest_id)
+            if not guest:
+                raise ServiceError("手机连接已失效，请重新扫码", 404)
+            share_id = "share_" + secrets.token_hex(6)
+            share_dir = self.guest_share_dir / share_id
+            share_dir.mkdir(parents=True, exist_ok=True)
+            for item in files:
+                destination = share_dir / f"{item.index}-{item.name}"
+                item.dest_path = str(destination)
+            share = {
+                "id": share_id,
+                "guest_id": guest_id,
+                "guest_name": guest["name"],
+                "files": files,
+                "status": "pending",
+                "created_at": _now(),
+                "updated_at": _now(),
+                "dir": share_dir,
+            }
+            self._guest_shares[share_id] = share
+            return self._guest_share_public(share)
+
+    def _guest_share_public(self, share: Dict[str, Any]) -> Dict[str, Any]:
+        files = share["files"]
+        total = sum(item.size for item in files)
+        done = sum(item.size for item in files if item.status == "done")
+        return {
+            "id": share["id"],
+            "guest_id": share["guest_id"],
+            "guest_name": share["guest_name"],
+            "status": share["status"],
+            "created_at": share["created_at"],
+            "updated_at": share["updated_at"],
+            "total_size": total,
+            "transferred": done,
+            "progress": int(done * 100 / total) if total else (100 if share["status"] == "completed" else 0),
+            "file_count": len(files),
+            "files": [item.public() for item in files],
+        }
+
+    def begin_guest_share_upload(self, share_id: str, index: int, length: int):
+        with self._lock:
+            share = self._guest_shares.get(share_id)
+            if not share:
+                raise ServiceError("分享不存在", 404)
+            if share["status"] not in {"pending", "uploading"}:
+                raise ServiceError("这次分享已经结束", 409)
+            if index < 0 or index >= len(share["files"]):
+                raise ServiceError("文件序号不正确", 404)
+            item = share["files"][index]
+            if not item.dest_path:
+                raise ServiceError("分享路径不存在", 500)
+            if length != item.size:
+                raise ServiceError("上传文件大小不一致", 400)
+            share["status"] = "uploading"
+            share["updated_at"] = _now()
+            destination = Path(item.dest_path)
+            part = destination.with_name("." + destination.name + ".airshare-part")
+            try:
+                part.unlink()
+            except OSError:
+                pass
+            return item, part
+
+    def finish_guest_share_upload(self, share_id: str, index: int, part: Path) -> Dict[str, Any]:
+        with self._lock:
+            share = self._guest_shares.get(share_id)
+            if not share:
+                raise ServiceError("分享不存在", 404)
+            item = share["files"][index]
+            destination = Path(item.dest_path)
+            os.replace(part, destination)
+            item.status = "done"
+            item.received = item.size
+            share["updated_at"] = _now()
+            if all(f.status == "done" for f in share["files"]):
+                share["status"] = "completed"
+            return self._guest_share_public(share)
+
+    def guest_shares(self, token: str) -> List[Dict[str, Any]]:
+        with self._lock:
+            guest = self._guest_by_token_locked(token)
+            if not guest:
+                raise AuthError("手机连接已失效，请重新扫码", 401)
+            shares = [
+                self._guest_share_public(share)
+                for share in self._guest_shares.values()
+                if share["guest_id"] == guest["id"]
+            ]
+            shares.sort(key=lambda item: item["created_at"], reverse=True)
+            return shares
+
+    def guest_share_file(self, share_id: str, index: int, token: str) -> Path:
+        with self._lock:
+            guest = self._guest_by_token_locked(token)
+            if not guest:
+                raise AuthError("手机连接已失效，请重新扫码", 401)
+            share = self._guest_shares.get(share_id)
+            if not share or share["guest_id"] != guest["id"]:
+                raise ServiceError("分享不存在", 404)
+            if index < 0 or index >= len(share["files"]):
+                raise ServiceError("文件不存在", 404)
+            item = share["files"][index]
+            if item.status != "done" or not item.dest_path:
+                raise ServiceError("文件还没有准备好", 409)
+            path = Path(item.dest_path)
+            try:
+                resolved = path.resolve(strict=True)
+                base = Path(share["dir"]).resolve()
+            except OSError:
+                raise ServiceError("文件不存在", 404) from None
+            if base not in resolved.parents:
+                raise ServiceError("文件路径无效", 403)
+            return resolved
+
     def state(self, *, local: bool) -> Dict[str, Any]:
         with self._lock:
             peers = [peer.public() for peer in self.registry.snapshot()]
@@ -383,6 +556,7 @@ class AirShareCore:
             "app": {"name": "AirShare", "version": __version__},
             "device": device,
             "peers": peers,
+            "phones": self.phone_guests() if local else [],
             "incoming": incoming,
             "outgoing": outgoing,
             "history": history,

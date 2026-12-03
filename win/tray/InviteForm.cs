@@ -19,7 +19,7 @@ namespace AirShareTray
         public InviteForm(CoreClient client)
         {
             _client = client;
-            Text = "纸飞机 · 手机扫码";
+            Text = "纸飞机 · 手机互传";
             ClientSize = new Size(460, 560);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;

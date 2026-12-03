@@ -1485,3 +1485,49 @@ html.remote-mode .compose-panel { min-height: 0; }
 html.remote-mode .target-banner { display: none !important; }
 html.remote-mode .compose-head { margin-bottom: 16px; }
 html.remote-mode .send-hint { min-height: 18px; }
+
+/* Phone share list and computer -> phone hub */
+.phone-shares-panel { margin-top: 18px; }
+.phone-share-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.phone-share-card:first-child { border-top: 0; }
+.phone-share-main { flex: 1; min-width: 0; }
+.phone-share-main strong { display: block; font-size: 13px; }
+.phone-share-main span { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.phone-share-files { margin-top: 10px; }
+.phone-share-file {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px dashed var(--line);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.phone-hub { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.phone-hub-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.phone-hub-head strong { font-size: 13px; }
+.phone-hub-head span { color: var(--muted); font-size: 11px; }
+.phone-list { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.phone-chip {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--line); background: var(--surface-raised);
+  border-radius: 999px; padding: 7px 12px; font-size: 12px;
+  color: var(--ink-soft); cursor: pointer;
+}
+.phone-chip.selected { border-color: rgba(229,101,64,.5); background: #fff7ee; color: var(--ink); }
+.phone-drop {
+  border: 1.5px dashed rgba(27,67,56,.24); border-radius: 16px;
+  padding: 18px; text-align: center; color: var(--muted);
+  background: rgba(250,247,239,.55);
+}
+.phone-drop.dragging { border-color: var(--accent); background: var(--accent-soft); }
+.phone-drop-title { font-size: 13px; margin-bottom: 10px; color: var(--ink-soft); }
+.phone-progress { margin-top: 12px; font-size: 11px; color: var(--muted); }
+.phone-progress .bar { height: 5px; border-radius: 3px; background: #e9e2d5; overflow: hidden; margin-top: 6px; }
+.phone-progress .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }

@@ -341,6 +341,16 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
                 headers={"Cache-Control": "no-store"},
             )
             return
+        if path == "/api/guest/shares":
+            self._json(self.core.guest_shares(self._bearer()))
+            return
+        match = re.fullmatch(r"/api/guest/shares/([A-Za-z0-9_]+)/files/(\d+)", path)
+        if match:
+            token = self._bearer()
+            if not token:
+                token = (parse_qs(parsed.query).get("token") or [""])[0]
+            self._serve_guest_share_file(match.group(1), int(match.group(2)), token)
+            return
         match = re.fullmatch(r"/api/incoming/([A-Za-z0-9_]+)/files/(\d+)/download", path)
         if match:
             self._require_admin()
@@ -384,6 +394,22 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/peer/offers/([A-Za-z0-9_]+)/cancel", path)
         if match:
             self._peer_cancel(match.group(1), parsed)
+            return
+        if path == "/api/guest/register":
+            self._require_admin()
+            payload = self._json_body()
+            name = clean_device_name(payload.get("name"), "手机")
+            platform = clamp_text(payload.get("platform"), 40) or "手机"
+            self._json(self.core.register_guest(name, platform, self.client_ip), status=201)
+            return
+        if path == "/api/guest/shares":
+            self._require_admin()
+            self._require_mutation()
+            payload = self._json_body()
+            self._json(
+                self.core.create_guest_share(str(payload.get("guest_id", "")), payload.get("files")),
+                status=201,
+            )
             return
         if path == "/api/outbox":
             self._require_admin()
@@ -477,6 +503,12 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
 
     def _route_put(self, parsed):
         path = parsed.path
+        match = re.fullmatch(r"/api/guest/shares/([A-Za-z0-9_]+)/files/(\d+)", path)
+        if match:
+            self._require_admin()
+            self._require_mutation()
+            self._handle_guest_share_upload(match.group(1), int(match.group(2)))
+            return
         match = re.fullmatch(r"/api/outbox/([A-Za-z0-9_]+)/files/(\d+)", path)
         if match:
             self._require_admin()
@@ -542,6 +574,41 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
         token = self._bearer()
         result = self.core.cancel_remote_offer(transfer_id, token)
         self._json(result)
+
+    def _handle_guest_share_upload(self, share_id: str, index: int):
+        if (self.headers.get("Transfer-Encoding") or "").lower() == "chunked":
+            raise ServiceError("需要 Content-Length 上传", 411)
+        length = self._content_length(required=True)
+        item, part = self.core.begin_guest_share_upload(share_id, index, length)
+        received = 0
+        try:
+            with part.open("wb") as fh:
+                while received < item.size:
+                    chunk = self.rfile.read(min(UPLOAD_CHUNK, item.size - received))
+                    if not chunk:
+                        raise ServiceError("上传连接中断", 400)
+                    fh.write(chunk)
+                    received += len(chunk)
+                fh.flush()
+                try:
+                    os.fsync(fh.fileno())
+                except OSError:
+                    pass
+            result = self.core.finish_guest_share_upload(share_id, index, part)
+            self._json({"ok": True, "share": result})
+        except Exception:
+            self._try_unlink(part)
+            raise
+
+    def _serve_guest_share_file(self, share_id: str, index: int, token: str):
+        path = self.core.guest_share_file(share_id, index, token)
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        from urllib.parse import quote
+        headers = {
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(path.name)}",
+            "Cache-Control": "no-store",
+        }
+        self._send(path.read_bytes(), content_type=content_type, headers=headers)
 
     def _handle_incoming_upload(self, transfer_id: str, index: int):
         token = self._bearer()
