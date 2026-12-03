@@ -274,7 +274,8 @@ class AirShareCore:
         return local_ipv4_addresses()
 
     def join_url(self, address: Optional[str] = None) -> str:
-        ip = address or (self.lan_addresses()[0] if self.lan_addresses() else "127.0.0.1")
+        addresses = self.lan_addresses()
+        ip = address or (addresses[0] if addresses else "127.0.0.1")
         return f"http://{ip}:{self.http_port}/join?code={self.access_code}"
 
     def lan_urls(self) -> List[Dict[str, str]]:

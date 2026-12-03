@@ -394,6 +394,17 @@
   }
 
   function applyState(data) {
+    if (!data.local && data.device) {
+      // A scanned phone is a guest of this computer. Keep the phone page
+      // focused on the computer it scanned instead of showing unrelated peers.
+      data.peers = [{
+        id: "__host__",
+        name: data.device.name || "这台电脑",
+        platform: "电脑",
+        online: true,
+        host: true
+      }];
+    }
     const peers = new Set((data.peers || []).filter((p) => p.online).map((p) => p.id));
     if (S.pendingPeerSelection && peers.has(S.pendingPeerSelection)) {
       S.selectedPeerId = S.pendingPeerSelection;
@@ -526,7 +537,9 @@
       }).join("");
     }
     const discoveryError = S.data.discovery_error || "";
-    $("#peer-hint").textContent = peers.length
+    $("#peer-hint").textContent = peers.some((p) => p.host)
+      ? "点击这台电脑即可把文件直接传到电脑；电脑确认后开始传输。"
+      : peers.length
       ? "点击设备即可选中。接收方确认后，文件才会开始传输。"
       : discoveryError
         ? `${discoveryError}。也可以点“手动添加设备”填写对方地址。`
@@ -1324,6 +1337,107 @@
     maybeAutoSendNative();
   }
 
+  async function sendToHost(files, peer, button) {
+    S.sending = true;
+    setButtonBusy(button, true, "连接中…");
+    try {
+      const guest = guestIdentity();
+      const offer = await api("/api/peer/offers", {
+        method: "POST",
+        json: {
+          sender: guest,
+          message: "",
+          files: files.map((entry) => ({
+            name: entry.file.name,
+            relative_path: entry.path,
+            size: entry.file.size
+          }))
+        }
+      });
+      if (!offer || !offer.id || !offer.token) throw new Error("电脑没有返回有效的接收请求");
+      S.files = [];
+      S.selectedPeerId = null;
+      S.filesFingerprint = "";
+      renderSelection(true);
+      toast(`已向「${peer.name}」发出文件请求，请在电脑上确认`);
+      await waitHostAccepted(offer.id, offer.token, 60);
+      for (let index = 0; index < files.length; index++) {
+        setButtonBusy(button, true, `上传 ${index + 1}/${files.length}…`);
+        await uploadToHost(offer.id, offer.token, index, files[index].file);
+      }
+      toast("文件已发送到电脑");
+      await refreshState();
+    } catch (error) {
+      if (error && error.status === 403) {
+        toast("电脑拒绝接收，或请求已失效", "warn");
+      } else {
+        toast(error.message || "发送到电脑失败", "error");
+      }
+    } finally {
+      S.sending = false;
+      setButtonBusy(button, false);
+      renderSelection(true);
+    }
+  }
+
+  async function waitHostAccepted(offerId, token, timeoutSeconds) {
+    const deadline = Date.now() + timeoutSeconds * 1000;
+    while (Date.now() < deadline) {
+      const response = await fetch(`/api/peer/offers/${encodeURIComponent(offerId)}`, {
+        headers: { "Authorization": `Bearer ${token}` },
+        credentials: "same-origin",
+        cache: "no-store"
+      });
+      let data = null;
+      try { data = await response.json(); } catch { data = null; }
+      if (!response.ok) throw new Error((data && data.error) || `电脑返回 HTTP ${response.status}`);
+      const status = data && data.status;
+      if (status === "accepted" || status === "receiving") return;
+      if (["declined", "canceled", "expired", "failed"].includes(status)) {
+        throw new Error("电脑没有接收这次传输");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+    throw new Error("等待电脑确认超时");
+  }
+
+  function uploadToHost(offerId, token, index, file) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", `/api/peer/offers/${encodeURIComponent(offerId)}/files/${Number(index)}`);
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.setRequestHeader("X-AirShare-Request", "1");
+      xhr.responseType = "text";
+      xhr.timeout = 0;
+      xhr.onload = () => {
+        let data = null;
+        try { data = JSON.parse(xhr.responseText || "{}"); } catch { data = {}; }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error((data && data.error) || `电脑返回 HTTP ${xhr.status}`));
+      };
+      xhr.onerror = () => reject(new Error("网络中断，文件没有送达"));
+      xhr.send(file);
+    });
+  }
+
+  function guestIdentity() {
+    let id = localStorage.getItem("airshare_guest_id");
+    if (!id) {
+      id = "web_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem("airshare_guest_id", id);
+    }
+    const ua = navigator.userAgent || "";
+    const isIos = /iPhone|iPad|iPod/i.test(ua);
+    const isAndroid = /Android/i.test(ua);
+    return {
+      id,
+      name: isIos ? "iPhone 浏览器" : isAndroid ? "Android 浏览器" : "手机浏览器",
+      platform: isIos ? "iOS" : isAndroid ? "Android" : "浏览器",
+      version: "web-demo"
+    };
+  }
+
   function maybeAutoSendNative() {
     if (!isNativeSendShell()) return;
     if (!S.selectedPeerId || !S.files.length || S.sending || hasLiveOutgoing()) return;
@@ -1428,6 +1542,10 @@
     }
     const files = S.files.slice();
     const button = $("#send-btn");
+    if (peer.host) {
+      await sendToHost(files, peer, button);
+      return;
+    }
     S.sending = true;
     setButtonBusy(button, true, "准备中…");
     try {
