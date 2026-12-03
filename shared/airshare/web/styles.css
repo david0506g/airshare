@@ -1446,3 +1446,42 @@ html.mac-shell.utility-mode .window-close { display: none; }
    keep the window short; the activity card is the only thing below. */
 html.mac-shell .workbench { margin-top: 52px; }
 html.mac-shell .dropzone { min-height: 168px; }
+
+
+/* --------------------------------------------------------------------------
+   Phone / remote guest page
+   Keep only: logo + connected computer + disconnect/settings + send files.
+   -------------------------------------------------------------------------- */
+html.remote-mode .hero,
+html.remote-mode .peers-panel,
+html.remote-mode .activity-section,
+html.remote-mode .history-section,
+html.remote-mode .page-foot {
+  display: none !important;
+}
+html.remote-mode .container { width: min(760px, calc(100% - 32px)); }
+html.remote-mode .topbar {
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding-top: 18px;
+}
+html.remote-mode .brand-word small { display: none; }
+html.remote-mode .network-pill {
+  flex: 1;
+  min-width: 0;
+  margin-left: 0;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.remote-mode .top-actions { margin-left: auto; flex: none; gap: 4px; }
+html.remote-mode .top-actions .icon-btn { width: 38px; height: 38px; }
+html.remote-mode .top-disconnect { font-size: 12px; color: var(--accent-deep); }
+html.remote-mode .workbench {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 14px;
+}
+html.remote-mode .compose-panel { min-height: 0; }
+html.remote-mode .target-banner { display: none !important; }
+html.remote-mode .compose-head { margin-bottom: 16px; }
+html.remote-mode .send-hint { min-height: 18px; }

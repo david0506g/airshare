@@ -342,6 +342,11 @@
     }
   }
 
+  function setSendHint(text) {
+    const hint = $("#send-hint");
+    if (hint) hint.textContent = text;
+  }
+
   function showFormError(id, message) {
     const node = $(`#${id}`);
     if (!node) return;
@@ -394,6 +399,7 @@
   }
 
   function applyState(data) {
+    document.documentElement.classList.toggle("remote-mode", !data.local);
     if (!data.local && data.device) {
       // A scanned phone is a guest of this computer. Keep the phone page
       // focused on the computer it scanned instead of showing unrelated peers.
@@ -404,6 +410,7 @@
         online: true,
         host: true
       }];
+      S.selectedPeerId = "__host__";
     }
     const peers = new Set((data.peers || []).filter((p) => p.online).map((p) => p.id));
     if (S.pendingPeerSelection && peers.has(S.pendingPeerSelection)) {
@@ -503,6 +510,8 @@
     }
     const invite = $("#invite-btn");
     if (invite) invite.hidden = !S.data.local;
+    const disconnect = $("#disconnect-top");
+    if (disconnect) disconnect.hidden = Boolean(S.data.local);
     const pending = (S.data.incoming || []).filter((item) => item.status === "pending").length;
     document.title = pending ? `(${pending}) 纸飞机 · 有新的接收请求` : "纸飞机 · 把文件轻轻送过去";
   }
@@ -1355,19 +1364,24 @@
         }
       });
       if (!offer || !offer.id || !offer.token) throw new Error("电脑没有返回有效的接收请求");
+      setSendHint("等待电脑确认…");
       S.files = [];
       S.selectedPeerId = null;
       S.filesFingerprint = "";
       renderSelection(true);
       toast(`已向「${peer.name}」发出文件请求，请在电脑上确认`);
       await waitHostAccepted(offer.id, offer.token, 60);
+      setSendHint("电脑已接受，正在上传…");
       for (let index = 0; index < files.length; index++) {
         setButtonBusy(button, true, `上传 ${index + 1}/${files.length}…`);
+        setSendHint(`正在上传 ${index + 1}/${files.length}…`);
         await uploadToHost(offer.id, offer.token, index, files[index].file);
       }
+      setSendHint("已发送到电脑");
       toast("文件已发送到电脑");
       await refreshState();
     } catch (error) {
+      setSendHint(error.message || "发送到电脑失败");
       if (error && error.status === 403) {
         toast("电脑拒绝接收，或请求已失效", "warn");
       } else {
@@ -1687,6 +1701,7 @@
     });
 
     $("#invite-btn").addEventListener("click", openInvite);
+    $("#disconnect-top")?.addEventListener("click", logoutRemote);
     $("#settings-btn").addEventListener("click", openSettings);
     $("#window-close")?.addEventListener("click", () => {
       postNative("closeWindow");
