@@ -40,6 +40,8 @@
     phoneSharesBusy: false,
     phoneShares: [],
     phoneHubBusy: false,
+    phoneHubOpen: false,
+    phoneHubTimer: null,
     loading: false,
   };
 
@@ -938,6 +940,7 @@
       return;
     }
     const name = S.modalOpen;
+    if (name === "invite") phoneHubClose();
     if (markDismissed && name === "request" && S.requestTransferId) {
       S.dismissedPending.add(S.requestTransferId);
     }
@@ -955,11 +958,50 @@
     }
   }
 
+  async function phoneHubOpen() {
+    if (S.phoneHubOpen || !S.data || !S.data.local) return;
+    S.phoneHubOpen = true;
+    try {
+      const result = await api("/api/phone-hub/open", { method: "POST" });
+      if (!result || !result.active) throw new Error("无法打开手机互传");
+      if (!S.phoneHubOpen) return;
+      if (S.data.device) {
+        S.data.device.lan_urls = result.lan_urls || [];
+        S.data.device.join_url = result.join_url || "";
+        S.data.device.access_code = result.access_code || S.data.device.access_code;
+      }
+      renderInvite();
+      S.phoneHubTimer = window.setInterval(() => {
+        if (!S.phoneHubOpen) return;
+        api("/api/phone-hub/touch", { method: "POST" }).catch(() => {});
+      }, 2000);
+    } catch (error) {
+      S.phoneHubOpen = false;
+      toast(error.message || "无法打开手机互传", "error");
+    }
+  }
+
+  function phoneHubClose() {
+    if (!S.phoneHubOpen) return;
+    S.phoneHubOpen = false;
+    if (S.phoneHubTimer) {
+      window.clearInterval(S.phoneHubTimer);
+      S.phoneHubTimer = null;
+    }
+    fetch("/api/phone-hub/close", {
+      method: "POST",
+      headers: { "X-AirShare-Request": "1" },
+      credentials: "same-origin",
+      keepalive: true
+    }).catch(() => {});
+  }
+
   function openInvite() {
     if (!S.data || !S.data.local) return;
     S.inviteIndex = 0;
     openModal("invite");
     renderInvite();
+    phoneHubOpen();
   }
 
   function renderInvite() {
@@ -1912,6 +1954,16 @@
       $("#phone-drop").classList.remove("dragging");
       const files = Array.from(event.dataTransfer?.files || []);
       if (files.length) sendFilesToPhone(files);
+    });
+    window.addEventListener("pagehide", () => {
+      if (S.phoneHubOpen) {
+        navigator.sendBeacon?.("/api/phone-hub/close");
+        S.phoneHubOpen = false;
+      }
+      if (S.data && !S.data.local && S.guestToken) {
+        const body = new Blob([JSON.stringify({ token: S.guestToken })], { type: "application/json" });
+        navigator.sendBeacon?.("/api/guest/leave", body);
+      }
     });
     document.addEventListener("click", (event) => {
       const button = event.target.closest("[data-phone-download]");

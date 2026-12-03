@@ -383,6 +383,8 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
             self._json({"ok": True}, headers={"Set-Cookie": f"{COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
             return
         if path == "/api/peer/offers":
+            if not self.is_local and not self.core.phone_hub_is_active():
+                raise ServiceError("电脑已关闭手机互传", 403)
             payload = self._json_body()
             result = self.core.receive_offer(self.client_ip, payload)
             self._json(result, status=201)
@@ -394,6 +396,31 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/peer/offers/([A-Za-z0-9_]+)/cancel", path)
         if match:
             self._peer_cancel(match.group(1), parsed)
+            return
+        if path == "/api/phone-hub/open":
+            self._require_admin()
+            if not self.is_local:
+                raise ServiceError("只能在本机打开手机互传", 403)
+            self._json(self.core.open_phone_hub())
+            return
+        if path == "/api/phone-hub/touch":
+            self._require_admin()
+            if not self.is_local:
+                raise ServiceError("只能在本机操作手机互传", 403)
+            self.core.touch_phone_hub()
+            self._json({"ok": True})
+            return
+        if path == "/api/phone-hub/close":
+            self._require_admin()
+            if not self.is_local:
+                raise ServiceError("只能在本机操作手机互传", 403)
+            self.core.close_phone_hub()
+            self._json({"ok": True})
+            return
+        if path == "/api/guest/leave":
+            payload = self._json_body()
+            self.core.leave_guest(str(payload.get("token", "")))
+            self._json({"ok": True})
             return
         if path == "/api/guest/register":
             self._require_admin()
@@ -544,6 +571,10 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
     def _handle_join(self, parsed):
         query = parse_qs(parsed.query)
         code = (query.get("code") or [""])[0]
+        hub = (query.get("hub") or [""])[0]
+        if not self.core.phone_hub_accepts(hub):
+            self._redirect("/?join=closed")
+            return
         if not code:
             self._redirect("/?join=missing")
             return

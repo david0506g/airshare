@@ -119,7 +119,17 @@ namespace AirShareTray
             AcceptButton = close;
             CancelButton = close;
 
-            Load += async (_, _) => await LoadAsync();
+            Load += async (_, _) =>
+            {
+                try { await _client.PostEmptyAsync("api/phone-hub/open"); }
+                catch { }
+                await LoadAsync();
+            };
+            FormClosed += async (_, _) =>
+            {
+                try { await _client.PostEmptyAsync("api/phone-hub/close"); }
+                catch { }
+            };
         }
 
         private async Task LoadAsync()

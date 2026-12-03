@@ -198,6 +198,10 @@ class AirShareCore:
         self._history: List[Dict[str, Any]] = []
         self._guests: Dict[str, Dict[str, Any]] = {}
         self._guest_shares: Dict[str, Dict[str, Any]] = {}
+        self.phone_hub_active = False
+        self.phone_hub_touched = 0.0
+        self.phone_hub_token = ""
+        self.phone_hub_opened_at = 0.0
         self.guest_share_dir = self.prefs.home / "phone-shares"
         try:
             self.guest_share_dir.mkdir(parents=True, exist_ok=True)
@@ -280,17 +284,21 @@ class AirShareCore:
     def lan_addresses(self) -> List[str]:
         return local_ipv4_addresses()
 
-    def join_url(self, address: Optional[str] = None) -> str:
+    def join_url(self, address: Optional[str] = None, hub_token: Optional[str] = None) -> str:
         addresses = self.lan_addresses()
         ip = address or (addresses[0] if addresses else "127.0.0.1")
-        return f"http://{ip}:{self.http_port}/join?code={self.access_code}"
+        token = hub_token if hub_token is not None else self.phone_hub_token
+        suffix = f"&hub={token}" if token else ""
+        return f"http://{ip}:{self.http_port}/join?code={self.access_code}{suffix}"
 
-    def lan_urls(self) -> List[Dict[str, str]]:
+    def lan_urls(self, hub_token: Optional[str] = None) -> List[Dict[str, str]]:
+        token = hub_token if hub_token is not None else self.phone_hub_token
+        suffix = f"&hub={token}" if token else ""
         return [
             {
                 "address": ip,
                 "url": f"http://{ip}:{self.http_port}/",
-                "join_url": f"http://{ip}:{self.http_port}/join?code={self.access_code}",
+                "join_url": f"http://{ip}:{self.http_port}/join?code={self.access_code}{suffix}",
             }
             for ip in self.lan_addresses()
         ]
@@ -352,11 +360,93 @@ class AirShareCore:
         }
 
     # ------------------------------------------------------------------ phone guests
+    def open_phone_hub(self) -> Dict[str, Any]:
+        with self._lock:
+            now = _now()
+            self.phone_hub_active = True
+            self.phone_hub_touched = now
+            self.phone_hub_opened_at = now
+            self.phone_hub_token = f"{int(now)}-{secrets.token_hex(5)}"
+            return self._phone_hub_public_locked()
+
+    def touch_phone_hub(self) -> None:
+        with self._lock:
+            if self.phone_hub_active:
+                self.phone_hub_touched = _now()
+
+    def phone_hub_is_active(self) -> bool:
+        with self._lock:
+            return self._phone_hub_is_active_locked()
+
+    def phone_hub_accepts(self, token: str) -> bool:
+        with self._lock:
+            return (
+                self._phone_hub_is_active_locked()
+                and bool(token)
+                and secrets.compare_digest(str(self.phone_hub_token), str(token))
+            )
+
+    def _phone_hub_is_active_locked(self) -> bool:
+        if not self.phone_hub_active:
+            return False
+        # If the host page/window disappears without its close callback, stop
+        # accepting phones shortly after its last heartbeat.
+        if _now() - self.phone_hub_touched > 8:
+            self._close_phone_hub_locked()
+            return False
+        return True
+
+    def _phone_hub_public_locked(self) -> Dict[str, Any]:
+        return {
+            "active": True,
+            "token": self.phone_hub_token,
+            "opened_at": self.phone_hub_opened_at,
+            "access_code": self.access_code,
+            "join_url": self.join_url(self.lan_addresses()[0] if self.lan_addresses() else "127.0.0.1", self.phone_hub_token),
+            "lan_urls": self.lan_urls(self.phone_hub_token),
+        }
+
+    def _close_phone_hub_locked(self) -> None:
+        self.phone_hub_active = False
+        self.phone_hub_touched = 0.0
+        self.phone_hub_token = ""
+        self.phone_hub_opened_at = 0.0
+        self.phone_hub_token = ""
+        self.phone_hub_opened_at = 0.0
+        self._guests.clear()
+        for share in self._guest_shares.values():
+            try:
+                shutil.rmtree(share.get("dir"), ignore_errors=True)
+            except Exception:
+                pass
+        self._guest_shares.clear()
+
+    def close_phone_hub(self) -> None:
+        with self._lock:
+            self._close_phone_hub_locked()
+
+    def leave_guest(self, token: str) -> None:
+        with self._lock:
+            guest = self._guest_by_token_locked(token)
+            if not guest:
+                return
+            guest_id = guest["id"]
+            self._guests.pop(guest_id, None)
+            for share_id, share in list(self._guest_shares.items()):
+                if share["guest_id"] == guest_id:
+                    try:
+                        shutil.rmtree(share.get("dir"), ignore_errors=True)
+                    except Exception:
+                        pass
+                    self._guest_shares.pop(share_id, None)
+
     def register_guest(self, name: str, platform: str, address: str) -> Dict[str, Any]:
         now = _now()
         guest_id = "guest_" + secrets.token_hex(6)
         token = secrets.token_urlsafe(24)
         with self._lock:
+            if not self._phone_hub_is_active_locked():
+                raise ServiceError("手机互传窗口未打开，请先在电脑上打开“手机互传”", 409)
             self._guests[guest_id] = {
                 "id": guest_id,
                 "name": clean_device_name(name, "手机"),
@@ -393,15 +483,19 @@ class AirShareCore:
 
     def phone_guests(self) -> List[Dict[str, Any]]:
         with self._lock:
+            if not self._phone_hub_is_active_locked():
+                return []
             return [
                 self._guest_public(guest)
                 for guest in self._guests.values()
-                if _now() - float(guest.get("last_seen", 0)) < 180
+                if _now() - float(guest.get("last_seen", 0)) < 15
             ]
 
     def create_guest_share(self, guest_id: str, files_payload: Any) -> Dict[str, Any]:
         files = self._validate_file_payload(files_payload)
         with self._lock:
+            if not self._phone_hub_is_active_locked():
+                raise ServiceError("手机互传窗口未打开", 409)
             guest = self._guests.get(guest_id)
             if not guest:
                 raise ServiceError("手机连接已失效，请重新扫码", 404)
@@ -483,6 +577,8 @@ class AirShareCore:
 
     def guest_shares(self, token: str) -> List[Dict[str, Any]]:
         with self._lock:
+            if not self._phone_hub_is_active_locked():
+                raise AuthError("电脑已关闭手机互传", 401)
             guest = self._guest_by_token_locked(token)
             if not guest:
                 raise AuthError("手机连接已失效，请重新扫码", 401)
@@ -496,6 +592,8 @@ class AirShareCore:
 
     def guest_share_file(self, share_id: str, index: int, token: str) -> Path:
         with self._lock:
+            if not self._phone_hub_is_active_locked():
+                raise AuthError("电脑已关闭手机互传", 401)
             guest = self._guest_by_token_locked(token)
             if not guest:
                 raise AuthError("手机连接已失效，请重新扫码", 401)
@@ -551,9 +649,9 @@ class AirShareCore:
             "version": self.version,
             "download_dir_name": self.download_dir.name,
             "local_url": self.local_url,
-            "lan_urls": self.lan_urls() if local else [],
+            "lan_urls": self.lan_urls(self.phone_hub_token if self.phone_hub_active else "") if local else [],
             "access_code": self.access_code if local else None,
-            "join_url": self.join_url() if local else None,
+            "join_url": self.join_url(hub_token=self.phone_hub_token if self.phone_hub_active else "") if local else None,
             "managed_service": self.managed_service,
             "hidden": self.hidden,
             "started_at": self.started_at,
