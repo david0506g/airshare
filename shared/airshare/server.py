@@ -388,6 +388,8 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/outbox":
             self._require_admin()
             self._require_mutation()
+            if not self.is_local:
+                raise ServiceError("扫码手机只能把文件发送到被扫码的这台电脑", 403)
             payload = self._json_body()
             result = self.core.create_outgoing(
                 str(payload.get("peer_id", "")),
