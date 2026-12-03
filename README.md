@@ -69,7 +69,7 @@ python3 -m unittest discover -s tests -v
 | **Windows** | 0.2.1 | [纸飞机 Windows 安装版](https://gitee.com/david0506/airshare/releases/tag/windows-v0.2.1) |
 | **macOS** | 0.2.1 | [纸飞机 DMG](https://gitee.com/david0506/airshare/releases/tag/macos-v0.2.1) |
 
-源码仓库保持私有；安装包不进入源码 git 历史。
+源码采用 MIT License 公开；安装包不进入源码 git 历史。
 
 ## 构建
 
