@@ -417,6 +417,10 @@
         host: true
       }];
       S.selectedPeerId = "__host__";
+      // The host's incoming/outgoing queue is not the phone's queue. Showing it
+      // here makes the sending phone ask itself to accept its own upload.
+      data.incoming = [];
+      data.outgoing = [];
     }
     const peers = new Set((data.peers || []).filter((p) => p.online).map((p) => p.id));
     if (S.pendingPeerSelection && peers.has(S.pendingPeerSelection)) {
