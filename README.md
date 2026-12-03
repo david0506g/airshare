@@ -66,8 +66,8 @@ python3 -m unittest discover -s tests -v
 
 | 平台 | 版本 | 安装包 |
 |---|---|---|
-| **Windows** | 0.2.0 | [纸飞机 Windows 安装版](https://gitee.com/david0506/airshare/releases/tag/windows-v0.2.0) |
-| **macOS** | 0.2.0 | [纸飞机 DMG](https://gitee.com/david0506/airshare/releases/tag/macos-v0.2.0) |
+| **Windows** | 0.2.1 | [纸飞机 Windows 安装版](https://gitee.com/david0506/airshare/releases/tag/windows-v0.2.1) |
+| **macOS** | 0.2.1 | [纸飞机 DMG](https://gitee.com/david0506/airshare/releases/tag/macos-v0.2.1) |
 
 源码仓库保持私有；安装包不进入源码 git 历史。
 
@@ -79,7 +79,7 @@ python3 -m unittest discover -s tests -v
 /usr/bin/python3 -m venv .venv-build
 .venv-build/bin/pip install pyinstaller
 PYTHON="$PWD/.venv-build/bin/python3" ./mac/scripts/build-app.sh --rebuild-backend
-# => dist/纸飞机.app, dist/纸飞机-0.2.0.dmg
+# => dist/纸飞机.app, dist/纸飞机-0.2.1.dmg
 ```
 
 要求 macOS 12+ Apple Silicon、Xcode command line tools。构建脚本检测到 `Developer ID Application` 证书时会签名；当前产物已完成 Developer ID 签名、Apple 公证并 staple。详见 [`mac/REQUIREMENTS.md`](mac/REQUIREMENTS.md)。
@@ -88,7 +88,7 @@ PYTHON="$PWD/.venv-build/bin/python3" ./mac/scripts/build-app.sh --rebuild-backe
 
 ```bash
 DOTNET=/path/to/dotnet ./win/scripts/build-installer.sh
-# => dist/AirShare-0.2.0-Windows-Setup.exe
+# => dist/AirShare-0.2.1-Windows-Setup.exe
 ```
 
 构建机需要 .NET SDK（用于编译 net48 参考程序集）、MinGW-w64、NSIS；目标机器需要 Windows 10/11 自带的 .NET Framework 4.8，不需要 Python、WebView2 或额外 .NET 运行时。安装器需要管理员权限注册服务。详见 [`win/REQUIREMENTS.md`](win/REQUIREMENTS.md)。
