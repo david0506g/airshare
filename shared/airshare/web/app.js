@@ -1410,6 +1410,7 @@
       const guest = guestIdentity();
       const offer = await api("/api/peer/offers", {
         method: "POST",
+        headers: { "X-AirShare-Phone": "1" },
         json: {
           sender: guest,
           message: "",

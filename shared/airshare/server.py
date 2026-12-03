@@ -383,7 +383,13 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
             self._json({"ok": True}, headers={"Set-Cookie": f"{COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
             return
         if path == "/api/peer/offers":
-            if not self.is_local and not self.core.phone_hub_is_active():
+            # Only phone-browser offers are gated by the phone hub. Peer
+            # computers must still be able to send files while the hub is closed.
+            if (
+                not self.is_local
+                and self.headers.get("X-AirShare-Phone") == "1"
+                and not self.core.phone_hub_is_active()
+            ):
                 raise ServiceError("电脑已关闭手机互传", 403)
             payload = self._json_body()
             result = self.core.receive_offer(self.client_ip, payload)
