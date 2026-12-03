@@ -64,15 +64,24 @@ namespace AirShareTray
             return await response.Content.ReadAsByteArrayAsync();
         }
 
-        public async Task UploadFileAsync(
+        public Task UploadFileAsync(
             string transferId,
             int index,
             string filePath,
             IProgress<long> progress,
             CancellationToken cancellationToken)
         {
+            return UploadToPathAsync($"api/outbox/{transferId}/files/{index}", filePath, progress, cancellationToken);
+        }
+
+        public async Task UploadToPathAsync(
+            string path,
+            string filePath,
+            IProgress<long> progress,
+            CancellationToken cancellationToken)
+        {
             ServicePointManager.Expect100Continue = false;
-            var request = (HttpWebRequest)WebRequest.Create(Url($"api/outbox/{transferId}/files/{index}"));
+            var request = (HttpWebRequest)WebRequest.Create(Url(path));
             request.Method = "PUT";
             request.ContentType = "application/octet-stream";
             request.Timeout = 120000;
