@@ -538,6 +538,12 @@ class AirShareCore:
         outgoing = [item for item in active if item["direction"] == "out"]
         # Pending confirmations first, then most recent activity.
         incoming.sort(key=lambda x: (x["status"] != "pending", -x["updated_at"]))
+        if not local:
+            # The scanned phone must not see or answer the host's transfer queue.
+            peers = []
+            incoming = []
+            outgoing = []
+            history = []
         device = {
             "id": self.device_id,
             "name": self.name,
