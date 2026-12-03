@@ -1540,25 +1540,18 @@
       </div>`).join("");
   }
 
-  async function downloadPhoneShare(shareId, index) {
-    try {
-      const response = await fetch(`/api/guest/shares/${encodeURIComponent(shareId)}/files/${Number(index)}`, {
-        headers: { "Authorization": `Bearer ${S.guestToken}` },
-        credentials: "same-origin"
-      });
-      if (!response.ok) throw new Error("下载失败");
-      const blob = await response.blob();
-      const share = S.phoneShares.find((item) => item.id === shareId);
-      const file = share && (share.files || []).find((item) => Number(item.index) === Number(index));
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = (file && file.name) || "airshare-" + shareId + "-" + index;
-      document.body.appendChild(link);
-      link.click();
-      setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
-    } catch (error) {
-      toast(error.message || "无法下载电脑文件", "error");
-    }
+  function downloadPhoneShare(shareId, index) {
+    const share = S.phoneShares.find((item) => item.id === shareId);
+    const file = share && (share.files || []).find((item) => Number(item.index) === Number(index));
+    const query = S.guestToken ? `?token=${encodeURIComponent(S.guestToken)}` : "";
+    const link = document.createElement("a");
+    link.href = `/api/guest/shares/${encodeURIComponent(shareId)}/files/${Number(index)}${query}`;
+    if (file && file.name) link.download = file.name;
+    link.target = "_blank";
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   }
 
   function renderPhoneHub() {

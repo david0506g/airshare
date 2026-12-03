@@ -602,13 +602,17 @@ class AirShareRequestHandler(BaseHTTPRequestHandler):
 
     def _serve_guest_share_file(self, share_id: str, index: int, token: str):
         path = self.core.guest_share_file(share_id, index, token)
-        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         from urllib.parse import quote
+        display_name = path.name
+        prefix, sep, rest = display_name.partition("-")
+        if sep and prefix.isdigit() and rest:
+            display_name = rest
         headers = {
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(path.name)}",
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(display_name)}",
+            "Content-Type": "application/octet-stream",
             "Cache-Control": "no-store",
         }
-        self._send(path.read_bytes(), content_type=content_type, headers=headers)
+        self._send(path.read_bytes(), content_type="application/octet-stream", headers=headers)
 
     def _handle_incoming_upload(self, transfer_id: str, index: int):
         token = self._bearer()
