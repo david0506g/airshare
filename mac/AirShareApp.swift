@@ -149,6 +149,7 @@ final class ServiceManager {
             "WorkingDirectory": backendDir.path,
             "RunAtLoad": true,
             "KeepAlive": true,
+            "AssociatedBundleIdentifiers": ["com.airshare.app"],
             "LimitLoadToSessionType": "Aqua",
             "ProcessType": "Interactive",
             "ThrottleInterval": 5,
