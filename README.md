@@ -62,12 +62,12 @@ python3 -m unittest discover -s tests -v
 
 ## 下载
 
-安装包统一发布在本仓库的 Releases：[airshare](https://gitee.com/david0506/airshare/releases)。
+安装包统一发布在本仓库的 Releases：[GitHub Releases](https://github.com/david0506g/airshare/releases) · [Gitee Releases](https://gitee.com/david0506/airshare/releases)。
 
 | 平台 | 版本 | 安装包 |
 |---|---|---|
-| **Windows** | 0.2.2 | [纸飞机 Windows 安装版](https://gitee.com/david0506/airshare/releases/tag/windows-v0.2.2) |
-| **macOS** | 0.2.2 | [纸飞机 DMG](https://gitee.com/david0506/airshare/releases/tag/macos-v0.2.2) |
+| **Windows** | 0.2.2 | [GitHub Windows 安装版](https://github.com/david0506g/airshare/releases/tag/windows-v0.2.2) · [Gitee Windows 安装版](https://gitee.com/david0506/airshare/releases/tag/windows-v0.2.2) |
+| **macOS** | 0.2.2 | [GitHub DMG](https://github.com/david0506g/airshare/releases/tag/macos-v0.2.2) · [Gitee DMG](https://gitee.com/david0506/airshare/releases/tag/macos-v0.2.2) |
 
 源码采用 MIT License 公开；安装包不进入源码 git 历史。
 
