@@ -4,7 +4,7 @@
 
 AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端安装一次后作为后台服务常驻，手机/平板通过浏览器“手机互传”加入；文件只在本地网络流动。
 
-这是 AirShare 的 monorepo，按目标平台拆分项目目录。当前 **macOS 和 Windows 已实现**；**Linux 桌面端**和 **Android TV 遥控端**是剩余目标。**iOS 和 Android 不提供独立客户端或安装包**，统一通过浏览器“手机互传”加入。
+这是 AirShare 的 monorepo，按目标平台拆分项目目录。当前 **macOS、Windows** 已发布，**Linux 桌面端**和 **Android TV 遥控端**已提供 MVP。**iOS 和 Android 不提供独立客户端或安装包**，统一通过浏览器“手机互传”加入。
 
 ![AirShare macOS 原生 App](docs/macos-app.png)
 
