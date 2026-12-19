@@ -2,9 +2,9 @@
 
 > 把文件，轻轻送过去。
 
-AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端安装一次后作为后台服务常驻，手机/平板通过浏览器或未来的原生客户端加入；文件只在本地网络流动。
+AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端安装一次后作为后台服务常驻，手机/平板通过浏览器“手机互传”加入；文件只在本地网络流动。
 
-这是 AirShare 的 monorepo，按目标平台拆分项目目录。当前 **macOS 和 Windows 已实现**，Linux / Android / iOS / TV 先提供需求与技术方案，暂不写实现。
+这是 AirShare 的 monorepo，按目标平台拆分项目目录。当前 **macOS 和 Windows 已实现**；**Linux 桌面端**和 **Android TV 遥控端**是剩余目标。**iOS 和 Android 不提供独立客户端或安装包**，统一通过浏览器“手机互传”加入。
 
 ![AirShare macOS 原生 App](docs/macos-app.png)
 
@@ -14,10 +14,9 @@ AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端�
 | --- | --- | --- | --- |
 | macOS | [`mac/`](mac/README.md) | ✅ 已实现 | Swift/AppKit + WKWebView；用户级 launchd 服务；菜单栏；接收提醒 |
 | Windows | [`win/`](win/README.md) | ✅ 已实现（交叉构建，待真实 Windows 验收） | 原生 C SCM 服务 + 原生 .NET Framework 4.8 WinForms 托盘；NSIS 安装器 |
-| Linux | [`linux/`](linux/REQUIREMENTS.md) | 📝 需求就绪，未实现 | GTK/WebKitGTK + systemd user service；deb/rpm/AppImage/Flatpak 待定 |
-| Android | [`android/`](android/REQUIREMENTS.md) | 📝 需求就绪，未实现 | Kotlin/Compose 独立节点；前台服务；SAF；通知确认 |
-| iOS | [`ios/`](ios/REQUIREMENTS.md) | 📝 需求就绪，未实现 | SwiftUI 独立节点；受 iOS 后台限制，接收需要前台/短时后台 |
-| TV | [`tv/`](tv/REQUIREMENTS.md) | 📝 需求就绪，未实现 | Android TV + Apple tvOS 两个目标，遥控器/十英尺 UI |
+| Linux | [`linux/`](linux/REQUIREMENTS.md) | 🚧 下一阶段 | GTK/WebKitGTK + systemd user service；deb/rpm/AppImage/Flatpak 待定 |
+| 手机（iOS / Android） | — | ✅ 无需安装 | 浏览器扫码后通过“手机互传”使用；不提供独立 App/二进制 |
+| Android TV | [`tv/`](tv/README.md) | 🚧 设计确认中 | 电视端只做轻量代理，由电脑端控制截屏、录屏、安装 APK |
 
 ## 已实现能力
 
@@ -32,7 +31,7 @@ AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端�
 - **少依赖安装**：macOS App 内置 Python；Windows 安装器内置 Python，托盘使用 Windows 10/11 自带的 .NET Framework 4.8，**不使用 WebView2**，无需下载 .NET 运行时。
 - **隐身模式**：开启后停止局域网广播并让附近设备移除自己，别人看不到你、不能向你发请求；你仍能看到设备并主动发送。设置会持久化。
 - **接收位置可配置**：macOS 在设置窗口中更改接收文件夹，配置持久化并重启服务；Windows 服务当前固定使用 Public 目录。接收文件直接落盘，不再套日期子目录；重名自动加 `(1)`，不覆盖。
-- **手机加入**：桌面端生成二维码/访问码，手机浏览器无需安装即可收发；本地 UI 无外部资源。
+- **手机加入**：桌面端生成二维码/访问码，iOS/Android 用浏览器扫码即可收发，无独立 App/安装包；本地 UI 无外部资源。
 
 ## 仓库结构
 
@@ -40,16 +39,14 @@ AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端�
 mac/                 macOS 原生 App、launchd 服务管理、构建脚本
 win/                 Windows 原生服务、原生 WinForms 托盘、NSIS 安装器
 linux/               Linux 需求与未来实现目录
-android/             Android 需求与未来实现目录
-ios/                 iOS 需求与未来实现目录
-tv/                  TV 需求与未来实现目录（Android TV / tvOS）
+tv/                  Android TV 轻量代理与电脑端遥控设计
 shared/              Python 核心、HTTP/发现协议、Web UI、测试
 docs/                设计、服务、蓝牙说明与截图
 licenses/            Python / PyInstaller / QR 等许可证
 dist/                本地构建产物（.gitignore，不提交）
 ```
 
-`shared/` 不是独立的“桌面端”；它提供协议、发现、传输状态机、HTTP API 和响应式 Web UI。macOS/Windows 分别提供原生外壳与系统服务；Linux/移动端未来各自实现原生客户端或外壳，但共用协议。
+`shared/` 不是独立的“桌面端”；它提供协议、发现、传输状态机、HTTP API 和响应式 Web UI。macOS/Windows 分别提供原生外壳与系统服务；Linux 将复用这套后端；Android TV 作为被电脑控制的独立代理。
 
 ## 快速开发
 
@@ -111,7 +108,7 @@ AirShare 面向**可信局域网**：无云盘中转、无账号、无遥测；�
 ## 限制
 
 - 当前没有断点续传；单次最多 500 个文件；仅 IPv4。
-- 手机浏览器是运行中桌面服务的客户端；手机到手机直连需要等 Android/iOS 原生客户端。
+- 手机（iOS/Android）是运行中桌面服务的客户端，只通过“手机互传”使用；不做手机到手机直连。
 - Windows 包是在 macOS 上交叉构建的，尚未在真实 Windows 上做完整验收；首次部署请先测试服务、防火墙、原生托盘和接收对话框。
 - macOS 已用 Developer ID 签名、公证并 staple；Windows 没有商业代码签名证书，SmartScreen 可能提示“未知发布者”。
 
