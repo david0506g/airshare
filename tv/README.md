@@ -1,34 +1,75 @@
 # AirShare for TV（Android TV）
 
-状态：**设计确认中**。TV 不做通用电脑/手机节点，而是一个**由电脑操控的轻量电视代理**。
+状态：**MVP 源码和 APK 已生成，待真实电视验证**。
 
-适用平台：**Android TV / Android 电视盒子**。Apple TV/tvOS 不在此范围：tvOS 不能安装 APK，也不能让普通 App 静默截屏或录屏。
+TV 不做通用电脑/手机节点，而是由电脑操控的轻量电视代理。适用平台为 **Android TV / Android 电视盒子**；不包含 Apple TV/tvOS（tvOS 不能安装 APK，也不能让普通 App 截屏/录屏）。
 
-电视端没有鼠标键盘，不适合在电视上逐项操作，所以主要交互都放在电脑端。电脑打开“电视控制”页面，选择：
+## 已实现
 
-- **截屏**：电视截取当前屏幕并发回电脑；
-- **安装 APK**：电脑选择 APK，电视安装；
-- **录屏**：电脑开始/结束录制，视频传回电脑。
+Android TV App（`tv/android-tv/`）：
 
-电视端只需要：
+- 开机/启动后前台服务常驻；
+- 用与桌面端相同的 UDP 报文宣告自己（`platform=tv`）；
+- 内置 HTTP 控制服务，端口 `47825`；
+- 电脑端页面：截屏、录屏、安装 APK；
+- 电视端最小 UI：设备名、控制地址、服务状态；
+- 通过 `MediaProjection` 截屏/录屏；
+- 通过系统安装器安装 APK；
+- 电脑端 AirShare 菜单发现 TV 后会显示“打开电视控制”。
 
-- 显示设备名、连接状态和配对信息；
-- 在系统要求时显示一次授权提示；
-- 录制时显示录制状态。
+## 使用
 
-## 为什么需要分模式
+1. 把 `AirShareTV-0.1.0.apk` 安装到 Android TV；
+2. 打开一次「纸飞机 TV」，启动后台服务；
+3. 电脑端打开纸飞机，菜单“附近设备”里会出现这台电视；
+4. 点击“打开电视控制”，浏览器打开 `http://<电视IP>:47825/`；
+5. 第一次截屏/录屏时，在电视上用遥控器允许 `MediaProjection` 屏幕捕获；
+6. 第一次安装 APK 时，需要先在电视上允许“纸飞机 TV”安装未知应用；
+7. 之后可以在电脑控制页面截屏、开始/停止录屏、上传 APK。
 
-Android 对普通 App 有限制：
+电视重启后服务会自动启动，但 `MediaProjection` 授权会失效，需要重新在电视上确认一次。
 
-- 截屏/录屏需要 `MediaProjection` 用户同意；
-- 安装 APK 通常要用户在电视上确认；
-- 想完全静默控制，需要 **ADB 调试授权**、设备所有者/企业模式，或 root。普通 App 不能绕过。
+## 重要限制
 
-因此首版会区分：
+- 电视端的 HDMI 输入画面（如机顶盒、游戏机）不是 Android 屏幕内容，`MediaProjection` 无法截取；
+- 目前录屏不录音频；
+- 安装 APK、截屏/录屏都需要电视系统权限确认。普通 TV App 不能静默绕过；
+- 当前使用开发签名 keystore，只用于测试；正式发布前应换正式密钥并备份；
+- 当前控制页面没有额外访问令牌，默认信任同一局域网。后续可加配对 token；
+- TV 端使用 `MediaProjection`，重启电视或系统收回授权后重新确认即可，不需要 ADB；
+- 电脑和电视需要在同一局域网；公司访客网络如果隔离设备，需要放行局域网/关闭 AP 隔离。
 
-- **标准模式**：电脑发起，电视用遥控器确认系统权限；无需 ADB/root；
-- **ADB 模式**：电脑通过 Android 调试桥执行截屏、录屏、安装 APK，适合已经开启 ADB 的电视，体验更接近“零电视操作”。
+## 构建
 
-不默认要求 root，也不承诺普通安装方式下静默截屏/静默安装。
+需要 JDK 17 和 Android SDK 35 build-tools/platform：
 
-详细目标、限制和验收项见 [REQUIREMENTS.md](REQUIREMENTS.md)。
+```bash
+AIRSHARE_ANDROID_TOOLS=/path/to/android-tools ./tv/android-tv/build.sh
+# 输出：tv/android-tv/dist/AirShareTV-0.1.0.apk
+```
+
+`AIRSHARE_ANDROID_TOOLS` 目录需要包含：
+
+```text
+amazon-corretto-17.jdk/Contents/Home
+sdk/platforms/android-35/android.jar
+sdk/build-tools/35.0.0/
+```
+
+首次构建会在 `tv/android-tv/release/` 生成开发签名 keystore（已被 `.gitignore` 忽略）。发布版本必须使用稳定密钥，避免以后无法升级。
+
+## 控制 API
+
+TV 端 `47825` 端口提供：
+
+```text
+GET  /                    电脑端控制页面
+GET  /api/status          设备、屏幕捕获、录屏、安装状态
+POST /api/capture/request 触发电视 MediaProjection 授权
+GET  /api/screenshot      截取当前 Android TV 画面
+POST /api/record/start    开始录屏
+POST /api/record/stop     停止并保存
+GET  /api/record/latest   下载最近录屏 MP4
+POST /api/install         上传 APK 并启动系统安装
+GET  /api/install/status  安装状态
+```

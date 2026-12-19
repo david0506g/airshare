@@ -14,9 +14,9 @@ AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端�
 | --- | --- | --- | --- |
 | macOS | [`mac/`](mac/README.md) | ✅ 已实现 | Swift/AppKit + WKWebView；用户级 launchd 服务；菜单栏；接收提醒 |
 | Windows | [`win/`](win/README.md) | ✅ 已实现（交叉构建，待真实 Windows 验收） | 原生 C SCM 服务 + 原生 .NET Framework 4.8 WinForms 托盘；NSIS 安装器 |
-| Linux | [`linux/`](linux/REQUIREMENTS.md) | 🚧 下一阶段 | GTK/WebKitGTK + systemd user service；deb/rpm/AppImage/Flatpak 待定 |
+| Linux | [`linux/`](linux/README.md) | 🚧 MVP，待真机验证 | GTK3 + WebKitGTK 4.1；系统 Python + systemd user service；已生成 .deb |
 | 手机（iOS / Android） | — | ✅ 无需安装 | 浏览器扫码后通过“手机互传”使用；不提供独立 App/二进制 |
-| Android TV | [`tv/`](tv/README.md) | 🚧 设计确认中 | 电视端只做轻量代理，由电脑端控制截屏、录屏、安装 APK |
+| Android TV | [`tv/`](tv/README.md) | 🚧 MVP，待真机验证 | 轻量 TV 代理；电脑端控制截屏、录屏、安装 APK；无 ADB 依赖 |
 
 ## 已实现能力
 
@@ -32,6 +32,8 @@ AirShare 是一个**不经过云端**的局域网文件传递项目。桌面端�
 - **隐身模式**：开启后停止局域网广播并让附近设备移除自己，别人看不到你、不能向你发请求；你仍能看到设备并主动发送。设置会持久化。
 - **接收位置可配置**：macOS 在设置窗口中更改接收文件夹，配置持久化并重启服务；Windows 服务当前固定使用 Public 目录。接收文件直接落盘，不再套日期子目录；重名自动加 `(1)`，不覆盖。
 - **手机加入**：桌面端生成二维码/访问码，iOS/Android 用浏览器扫码即可收发，无独立 App/安装包；本地 UI 无外部资源。
+- **Android TV 控制（MVP）**：电视端轻量代理，电脑端发现后打开控制页，可截屏、录屏、发送 APK；不需要 ADB。
+- **Linux 桌面（MVP）**：提供 GTK + WebKitGTK 窗口和 `.deb`；复用同一后端和 Web UI，后台服务由 systemd 用户单元管理。
 
 ## 仓库结构
 

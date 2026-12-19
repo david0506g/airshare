@@ -1531,3 +1531,15 @@ html.remote-mode .send-hint { min-height: 18px; }
 .phone-progress { margin-top: 12px; font-size: 11px; color: var(--muted); }
 .phone-progress .bar { height: 5px; border-radius: 3px; background: #e9e2d5; overflow: hidden; margin-top: 6px; }
 .phone-progress .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+
+
+/* Android TV peer row */
+.peer-tv-action {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--accent-deep);
+  border: 1px solid rgba(229, 101, 64, 0.25);
+  border-radius: 999px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}

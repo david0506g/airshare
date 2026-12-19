@@ -1,0 +1,14 @@
+[Unit]
+Description=AirShare LAN file service (纸飞机)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/airshare/airshare-backend --no-browser --home %h/.config/AirShare --downloads %h/Downloads/AirShare
+Restart=on-failure
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

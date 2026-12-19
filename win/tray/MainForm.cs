@@ -24,6 +24,8 @@ namespace AirShareTray
             public string Id = "";
             public string Name = "";
             public string Platform = "";
+            public string Address = "";
+            public int Port;
         }
 
         private sealed class LocalFile
@@ -682,7 +684,9 @@ namespace AirShareTray
                         {
                             Id = peer.TryGetProperty("id", out var id) ? (id.GetString() ?? "") : "",
                             Name = peer.TryGetProperty("name", out var name) ? (name.GetString() ?? "附近的设备") : "附近的设备",
-                            Platform = peer.TryGetProperty("platform", out var platform) ? (platform.GetString() ?? "") : ""
+                            Platform = peer.TryGetProperty("platform", out var platform) ? (platform.GetString() ?? "") : "",
+                            Address = peer.TryGetProperty("address", out var address) ? (address.GetString() ?? "") : "",
+                            Port = peer.TryGetProperty("port", out var port) && port.TryGetInt32(out var number) ? number : 0
                         });
                     }
                 }
@@ -906,6 +910,19 @@ namespace AirShareTray
             }
             foreach (var peer in _peers)
             {
+                if (string.Equals(peer.Platform, "tv", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(peer.Address))
+                {
+                    var control = new ToolStripMenuItem("打开电视控制：" + peer.Name)
+                    {
+                        Tag = peer,
+                        ToolTipText = "Android TV 控制：截屏、录屏、安装 APK"
+                    };
+                    control.Click += (_, _) => OpenTvControl((PeerEntry)control.Tag);
+                    _trayMenu.Items.Insert(at++, control);
+                    _deviceItems.Add(control);
+                    continue;
+                }
                 var item = new ToolStripMenuItem("发送给 " + peer.Name)
                 {
                     Tag = peer,
@@ -915,6 +932,21 @@ namespace AirShareTray
                 _trayMenu.Items.Insert(at++, item);
                 _deviceItems.Add(item);
             }
+        }
+
+        private void OpenTvControl(PeerEntry peer)
+        {
+            if (peer == null || string.IsNullOrWhiteSpace(peer.Address)) return;
+            var port = peer.Port > 0 ? peer.Port : 47825;
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "http://" + peer.Address + ":" + port + "/",
+                    UseShellExecute = true
+                });
+            }
+            catch { }
         }
 
         private void HideToTray()

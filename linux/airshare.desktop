@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=纸飞机
+Name[en]=AirShare
+Comment=局域网文件互传
+Comment[en]=LAN file transfer
+Exec=/usr/bin/airshare
+Icon=airshare
+Terminal=false
+Type=Application
+Categories=Network;FileTransfer;Utility;
+StartupNotify=true

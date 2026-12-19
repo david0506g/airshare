@@ -547,16 +547,20 @@
       list.innerHTML = peers.map((peer) => {
         const selected = peer.id === S.selectedPeerId;
         const manual = peer.manual ? `<span class="dot"></span>已保存` : "";
+        const isTv = String(peer.platform || "").toLowerCase() === "tv";
+        const platformLabel = isTv ? "Android TV" : (peer.platform || "设备");
         return `
-          <div class="peer-card ${selected ? "selected" : ""}" role="button" tabindex="0" data-peer-id="${esc(peer.id)}" aria-pressed="${selected}" aria-label="选择 ${esc(peer.name)}" title="${esc(peer.address || peer.name)}">
+          <div class="peer-card ${selected ? "selected" : ""}" role="button" tabindex="0" data-peer-id="${esc(peer.id)}" aria-pressed="${selected}" aria-label="${isTv ? "打开电视控制" : "选择"} ${esc(peer.name)}" title="${esc(peer.address || peer.name)}">
             ${avatarHtml(peer.name, peer.id)}
             <span class="peer-main">
               <span class="peer-name">${esc(peer.name)}</span>
-              <span class="peer-sub">${svgIcon(platformIcon(peer.platform), "icon peer-platform-icon")}${esc(peer.platform || "设备")}${manual}</span>
+              <span class="peer-sub">${svgIcon(platformIcon(peer.platform), "icon peer-platform-icon")}${esc(platformLabel)}${manual}</span>
             </span>
-            ${selected
-              ? `<span class="peer-check">${svgIcon("i-check")}</span>`
-              : `<button class="peer-forget" type="button" data-action="forget-peer" title="移除已保存的设备" aria-label="移除 ${esc(peer.name)}"${peer.manual ? "" : " hidden"}>${svgIcon("i-x")}</button>`}
+            ${isTv
+              ? `<span class="peer-tv-action">打开控制</span>`
+              : (selected
+                ? `<span class="peer-check">${svgIcon("i-check")}</span>`
+                : `<button class="peer-forget" type="button" data-action="forget-peer" title="移除已保存的设备" aria-label="移除 ${esc(peer.name)}"${peer.manual ? "" : " hidden"}>${svgIcon("i-x")}</button>`)}
             ${svgIcon("i-arrow-right", "icon peer-arrow")}
           </div>`;
       }).join("");
@@ -2241,6 +2245,10 @@
     const peer = (S.data.peers || []).find((item) => item.id === id);
     if (!peer || !peer.online) {
       toast("这台设备当前不可用", "warn");
+      return;
+    }
+    if (String(peer.platform || "").toLowerCase() === "tv" && peer.address && peer.port) {
+      window.open(`http://${peer.address}:${peer.port}/`, "_blank", "noopener");
       return;
     }
     S.selectedPeerId = id;

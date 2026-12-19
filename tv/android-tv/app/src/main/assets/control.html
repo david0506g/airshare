@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>纸飞机 TV 控制</title>
+<style>
+  :root { color-scheme: dark; --bg:#0c1915; --panel:#142a23; --line:#29443b; --ink:#f4eee0; --muted:#9cb3a8; --accent:#e96743; --ok:#59c89c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 36px 22px 64px; }
+  header { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; margin-bottom:26px; }
+  h1 { margin:0; font-size:30px; letter-spacing:-.02em; }
+  .sub { color:var(--muted); margin-top:8px; line-height:1.5; font-size:14px; }
+  .badge { border:1px solid var(--line); border-radius:999px; padding:8px 13px; color:var(--muted); font-size:12px; white-space:nowrap; }
+  .grid { display:grid; gap:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:20px; }
+  .card h2 { margin:0 0 8px; font-size:18px; }
+  .card p { margin:0 0 16px; color:var(--muted); font-size:13px; line-height:1.6; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  button, .file { border:1px solid var(--line); background:#1b352c; color:var(--ink); border-radius:11px; padding:10px 15px; font-size:14px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .status { color:var(--muted); font-size:12px; margin-top:12px; min-height:18px; }
+  .ok { color:var(--ok); }
+  .error { color:#ff947f; }
+  #preview { max-width:100%; border-radius:10px; margin-top:14px; display:none; border:1px solid var(--line); }
+  #recordLink { margin-top:12px; display:none; color:#f1a37e; }
+  .pill { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
+  .dot { width:8px; height:8px; border-radius:50%; background:#667c73; }
+  .dot.on { background:var(--ok); }
+  .dot.rec { background:#ff6c55; }
+  .footer { color:#70887d; font-size:12px; margin-top:24px; line-height:1.7; }
+  input[type=file] { color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>纸飞机 TV 控制</h1>
+      <div class="sub">在电脑上控制电视：截屏、录屏、安装 APK。电视端不会自动接受屏幕捕获或安装，需要遥控器确认系统授权。</div>
+    </div>
+    <span class="badge"><span id="dot" class="dot"></span><span id="stateText">连接中…</span></span>
+  </header>
+  <div class="grid">
+    <section class="card">
+      <h2>屏幕捕获授权</h2>
+      <p>点击后电视上会弹出系统屏幕捕获授权；用电视遥控器选择允许。授权成功后，本页面的截屏/录屏才能使用。</p>
+      <div class="row">
+        <button class="primary" id="grant">在电视上授权屏幕捕获</button>
+        <span id="captureText" class="pill"><span class="dot"></span>未授权</span>
+      </div>
+      <div class="status" id="grantStatus"></div>
+    </section>
+
+    <section class="card">
+      <h2>截屏</h2>
+      <p>截取电视当前显示的画面并保存为图片。</p>
+      <div class="row">
+        <button class="primary" id="shot">截取电视屏幕</button>
+        <button id="shotSave" disabled>保存图片</button>
+      </div>
+      <div class="status" id="shotStatus"></div>
+      <img id="preview" alt="电视截图预览">
+    </section>
+
+    <section class="card">
+      <h2>录屏</h2>
+      <p>录制电视当前屏幕。开始前需要完成上面的屏幕捕获授权；录制内容不会上传云端。</p>
+      <div class="row">
+        <button class="primary" id="recordStart">开始录屏</button>
+        <button id="recordStop" disabled>停止并保存视频</button>
+        <span id="recordText" class="pill"><span class="dot"></span>未录制</span>
+      </div>
+      <div class="status" id="recordStatus"></div>
+      <a id="recordLink" href="/api/record/latest">下载录屏 MP4</a>
+    </section>
+
+    <section class="card">
+      <h2>安装 APK</h2>
+      <p>选择 APK 发送到电视。电视系统会显示安装确认，需要遥控器确认；普通 TV App 无法绕过系统确认。</p>
+      <div class="row">
+        <input id="apk" type="file" accept=".apk,application/vnd.android.package-archive">
+        <button class="primary" id="install">发送 APK 并安装</button>
+      </div>
+      <div class="status" id="installStatus"></div>
+    </section>
+  </div>
+  <div class="footer">
+    同一局域网可用 · 不经过云端 · 截图与录屏文件留在电脑端。<br>
+    电视重启或重新授权后，屏幕捕获需要再次确认；普通 App 不提供服务静默授权。
+  </div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let status = null;
+let lastShot = null;
+let pollTimer = null;
+
+async function json(path, options = {}) {
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error || `HTTP ${response.status}`);
+    error.data = data;
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function setText(selector, text, kind = "") {
+  const node = $(selector);
+  if (!node) return;
+  node.textContent = text;
+  node.className = "status" + (kind ? " " + kind : "");
+}
+
+async function refresh() {
+  try {
+    status = await json("/api/status");
+    $("#dot").className = "dot on";
+    $("#stateText").textContent = status.name || "已连接";
+    $("#captureText").innerHTML = `<span class="dot ${status.captureReady ? "on" : ""}"></span>${status.captureReady ? "已授权" : "未授权"}`;
+    $("#recordText").innerHTML = `<span class="dot ${status.recording ? "rec" : ""}"></span>${status.recording ? "录制中" : "未录制"}`;
+    $("#recordStop").disabled = !status.recording;
+    $("#recordStart").disabled = status.recording;
+    if (status.recording) setText("#recordStatus", "正在录制电视屏幕…");
+    if (status.installStatus && status.installStatus !== "idle") {
+      setText("#installStatus", `${status.installMessage || status.installStatus}（${status.installStatus}）`, status.installStatus === "success" ? "ok" : (status.installStatus === "failed" || status.installStatus === "blocked" ? "error" : ""));
+    }
+  } catch (error) {
+    $("#dot").className = "dot";
+    $("#stateText").textContent = "连接失败";
+  }
+}
+
+async function waitCapture(timeout = 90000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    const current = await json("/api/status");
+    if (current.captureReady) return true;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error("等待电视授权超时");
+}
+
+async function requestCapture() {
+  setText("#grantStatus", "请在电视屏幕上确认屏幕捕获授权…");
+  try {
+    await json("/api/capture/request", { method: "POST" });
+    await waitCapture();
+    setText("#captureText", "已授权", "ok");
+    setText("#grantStatus", "电视已授权屏幕捕获。现在可以截屏或录屏。", "ok");
+    await refresh();
+    return true;
+  } catch (error) {
+    setText("#grantStatus", error.message, "error");
+    return false;
+  }
+}
+
+$("#grant").addEventListener("click", requestCapture);
+
+$("#shot").addEventListener("click", async () => {
+  try {
+    if (!status || !status.captureReady) {
+      const ok = await requestCapture();
+      if (!ok) return;
+    }
+    setText("#shotStatus", "正在截取电视画面…");
+    const response = await fetch("/api/screenshot");
+    if (response.status === 409) {
+      const data = await response.json();
+      setText("#shotStatus", data.error || "需要先在电视上授权屏幕捕获", "error");
+      await json("/api/capture/request", { method: "POST" });
+      return;
+    }
+    if (!response.ok) throw new Error(`截屏失败：HTTP ${response.status}`);
+    lastShot = await response.blob();
+    const url = URL.createObjectURL(lastShot);
+    $("#preview").src = url;
+    $("#preview").style.display = "block";
+    $("#shotSave").disabled = false;
+    setText("#shotStatus", "截屏成功，可保存图片。", "ok");
+  } catch (error) {
+    setText("#shotStatus", error.message, "error");
+  }
+});
+
+$("#shotSave").addEventListener("click", () => {
+  if (!lastShot) return;
+  const url = URL.createObjectURL(lastShot);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "airshare-tv-" + new Date().toISOString().replace(/[:.]/g, "-") + ".png";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+});
+
+$("#recordStart").addEventListener("click", async () => {
+  try {
+    if (!status || !status.captureReady) {
+      const ok = await requestCapture();
+      if (!ok) return;
+    }
+    setText("#recordStatus", "正在开始录屏…");
+    await json("/api/record/start", { method: "POST" });
+    $("#recordLink").style.display = "none";
+    setText("#recordStatus", "正在录制电视屏幕。电脑端点击“停止并保存视频”。", "ok");
+    await refresh();
+    pollTimer = setInterval(refresh, 1500);
+  } catch (error) {
+    setText("#recordStatus", error.message, "error");
+  }
+});
+
+$("#recordStop").addEventListener("click", async () => {
+  try {
+    setText("#recordStatus", "正在结束录制…");
+    const result = await json("/api/record/stop", { method: "POST" });
+    setText("#recordStatus", "录制完成，点击下方链接保存 MP4。", "ok");
+    $("#recordLink").style.display = "inline";
+    $("#recordLink").href = result.url + "?t=" + Date.now();
+    await refresh();
+  } catch (error) {
+    setText("#recordStatus", error.message, "error");
+  }
+});
+
+$("#install").addEventListener("click", async () => {
+  const file = $("#apk").files[0];
+  if (!file) {
+    setText("#installStatus", "请先选择 APK 文件。", "error");
+    return;
+  }
+  $("#install").disabled = true;
+  try {
+    setText("#installStatus", "正在上传 APK 到电视…");
+    const response = await fetch("/api/install?name=" + encodeURIComponent(file.name), {
+      method: "POST",
+      body: file,
+      headers: { "Content-Type": "application/vnd.android.package-archive" }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `安装请求失败：HTTP ${response.status}`);
+    setText("#installStatus", data.message || "已发送，等待电视确认安装。", "ok");
+    await refresh();
+  } catch (error) {
+    setText("#installStatus", error.message, "error");
+  } finally {
+    $("#install").disabled = false;
+  }
+});
+
+setInterval(refresh, 2000);
+refresh();
+</script>
+</body>
+</html>

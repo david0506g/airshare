@@ -45,3 +45,6 @@ Thumbs.db
 
 # Local WeChat devtools test project (not part of the public repo)
 miniprogram-demo/
+
+# Linux package staging
+linux/.deb-root/

@@ -752,6 +752,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 guard let id = peer["id"] as? String, !id.isEmpty else { continue }
                 let name = (peer["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let title = (name?.isEmpty == false) ? name! : "附近的设备"
+                let platform = peer["platform"] as? String ?? ""
+                if platform.lowercased() == "tv" {
+                    let control = NSMenuItem(
+                        title: "打开电视控制：\(title)",
+                        action: #selector(openTvControlFromMenu(_:)),
+                        keyEquivalent: ""
+                    )
+                    control.target = self
+                    control.representedObject = peer
+                    control.toolTip = "Android TV 控制：截屏、录屏、安装 APK"
+                    menu.addItem(control)
+                    continue
+                }
                 let item = NSMenuItem(
                     title: "发送给 \(title)",
                     action: #selector(choosePeerFromMenu(_:)),
@@ -759,7 +772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 )
                 item.target = self
                 item.representedObject = id
-                if let platform = peer["platform"] as? String, !platform.isEmpty {
+                if !platform.isEmpty {
                     item.toolTip = platform
                 }
                 menu.addItem(item)
@@ -975,6 +988,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.setContentSize(size)
         window.center()
         showMainWindow(nil)
+    }
+
+    @objc private func openTvControlFromMenu(_ sender: NSMenuItem) {
+        guard let peer = sender.representedObject as? [String: Any],
+              let address = peer["address"] as? String, !address.isEmpty else { return }
+        let port = (peer["port"] as? Int) ?? 47825
+        guard let url = URL(string: "http://\(address):\(port)/") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     @objc private func choosePeerFromMenu(_ sender: NSMenuItem) {
